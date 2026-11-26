@@ -87,3 +87,77 @@ def test_symbol_index_layout_and_h5ad_map(tmp_path):
     b = anndata.read_h5ad(p)
     assert r["layout"] == "ensembl_in_var/geneID" and list(b.var["geneID"]) == ["ENSG01", "ENSGX"]
     assert list(b.var_names) == ["PCP4", "NEW1"] and h5ad_id_map(p) == {"ENSG99": "ENSG01"}
+
+
+# --- add_ids_h5ad: files remap_h5ad cannot treat ---------------------------------------
+
+def _table():
+    return pd.DataFrame({"geneID": ["ENSG01", "ENSG99", "ENSG05", "ENSG07"],
+                         "geneName": ["PCP4", "PCP4", "GFAP", "MALAT1"],
+                         "primary": [True, False, True, True], "rule": "hpa",
+                         "in_hpa": [True, False, True, False]})
+
+
+def _write(p, var, n_obs=3):
+    X = sp.csr_matrix(np.arange(n_obs * len(var), dtype=np.float32).reshape(n_obs, len(var)))
+    anndata.AnnData(X=X, var=var).write_h5ad(p)
+    return X
+
+
+def test_add_ids_fills_categorical_gaps(tmp_path):
+    """Remaps existing ids, fills gaps by symbol, never gives an id twice, keeps it categorical."""
+    from smtools.reference.genes import add_ids_h5ad
+
+    var = pd.DataFrame({"geneID": pd.Categorical(["ENSG99", None, "ENSG05", None, None])},
+                       index=["PCP4", "GFAP", "GFAP_alt", "MALAT1", "NOVEL"])
+    p = tmp_path / "cat.h5ad"
+    X = _write(p, var)
+    r = add_ids_h5ad(p, _table())                                     # dry run
+    assert (r["ids_changed"], r["filled"], r["fill_blocked"], r["still_missing"]) == (1, 1, 1, 2)
+    assert anndata.read_h5ad(p).var["geneID"].isna().sum() == 3       # nothing written
+    add_ids_h5ad(p, _table(), dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert isinstance(b.var["geneID"].dtype, pd.CategoricalDtype)
+    assert b.var["geneID"].astype(object).where(b.var["geneID"].notna(), None).tolist() == \
+        ["ENSG01", None, "ENSG05", "ENSG07", None]
+    assert list(b.var["geneID_original"]) == ["ENSG99", "", "ENSG05", "", ""]
+    assert list(b.var_names) == ["PCP4", "GFAP", "GFAP_alt", "MALAT1", "NOVEL"]
+    assert (b.X != X).nnz == 0
+
+
+def test_add_ids_symbol_only_adds_column(tmp_path):
+    from smtools.reference.genes import add_ids_h5ad
+
+    p = tmp_path / "sym.h5ad"
+    _write(p, pd.DataFrame({"geneName": ["GFAP", "PCP4", "NOVEL"]}, index=["GFAP", "PCP4", "NOVEL"]))
+    r = add_ids_h5ad(p, _table(), dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert r["target"] == "geneID (new)" and r["filled"] == 2
+    assert b.var["geneID"].tolist()[:2] == ["ENSG05", "ENSG01"] and pd.isna(b.var["geneID"].iloc[2])
+    assert "geneID_original" not in b.var.columns                     # nothing to keep
+
+
+def test_add_ids_from_sibling_ids(tmp_path):
+    """`ids` aligned with var (same genes, same order in a sibling file) beat the symbol lookup."""
+    from smtools.reference.genes import add_ids_h5ad
+
+    p = tmp_path / "cite.h5ad"
+    _write(p, pd.DataFrame({"geneName": ["PCP4", "PCP4", "AQP4"], "modality": ["RNA", "RNA", "protein"]},
+                           index=["PCP4", "PCP4-1", "AQP4"]))
+    add_ids_h5ad(p, _table(), dry_run=False, ids=["ENSG01", "ENSG99", None])
+    g = anndata.read_h5ad(p).var["geneID"]
+    assert g.tolist()[:2] == ["ENSG01", "ENSG99"] and pd.isna(g.iloc[2])   # alt locus kept apart
+
+
+def test_add_ids_mixed_id_index(tmp_path):
+    """An index named as an id but holding symbols where no id was found: those get the id."""
+    from smtools.reference.genes import add_ids_h5ad
+
+    var = pd.DataFrame({"gene_name": ["PCP4", "GFAP", "NOVEL"]},
+                       index=pd.Index(["ENSG99", "GFAP", "NOVEL"], name="ensembl_gene_id"))
+    p = tmp_path / "mixed.h5ad"
+    _write(p, var)
+    r = add_ids_h5ad(p, _table(), dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert r["target"] == "index" and list(b.var_names) == ["ENSG01", "ENSG05", "NOVEL"]
+    assert list(b.var["geneID_original"]) == ["ENSG99", "GFAP", "NOVEL"]

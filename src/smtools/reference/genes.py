@@ -165,6 +165,127 @@ def remap_ids(ids, table: pd.DataFrame):
     return new, blocked
 
 
+def _read_col(d) -> list:
+    """A var column as a list of str, None where missing; plain or categorical."""
+    import h5py
+
+    if isinstance(d, h5py.Group):
+        cats = [_s(x) for x in d["categories"][:]]
+        return [cats[c] if c >= 0 else None for c in d["codes"][:]]
+    return [_s(x) for x in d[:]]
+
+
+def _write_elem():
+    try:
+        from anndata.io import write_elem
+    except ImportError:  # anndata < 0.11
+        from anndata.experimental import write_elem
+    return write_elem
+
+
+def _add_to_column_order(v, name):
+    import h5py
+    import numpy as np
+
+    co = [_s(x) for x in list(v.attrs.get("column-order", [])) if _s(x)]
+    if name not in co:
+        v.attrs["column-order"] = np.array(co + [name], dtype=h5py.special_dtype(vlen=str))
+
+
+ID_INDEX_NAMES = ("geneID", "ensembl_gene_id")
+
+
+def add_ids_h5ad(path, table: pd.DataFrame, dry_run: bool = True, ids=None) -> dict:
+    """Give every gene of an h5ad an Ensembl id where one can be found, in place (via h5py).
+
+    For the layouts remap_h5ad leaves alone: ids in a categorical column with gaps, a
+    symbol-only var, or an id index holding symbols where no id was found. The target is
+    the index if it is named as an id (geneID / ensembl_gene_id), else var/geneID, created
+    if absent.
+      1. existing ids -> the table's primary id (remap_ids: never into an id already present)
+      2. genes without an id -> ids[i] when `ids` is given (aligned with var, e.g. read from
+         a sibling file holding the same genes in the same order), else the primary id of
+         their symbol; an id already present is not given a second time (fill_blocked)
+      3. the rest keep what they had: missing in a column, their symbol in an index
+    A categorical or new column is written categorical. When the target existed, its
+    previous values go to var/geneID_original ('' where there was none). Symbols come from
+    var/geneName, var/gene_name, or else the index. dry_run writes nothing.
+    """
+    import h5py
+    import numpy as np
+
+    with h5py.File(path, "r" if dry_run else "r+") as f:
+        v = f["var"]
+        idx = _s(v.attrs.get("_index", "_index"))
+        n = len(v[idx]) if not isinstance(v[idx], h5py.Group) else len(v[idx]["codes"])
+        target = idx if idx in ID_INDEX_NAMES else "geneID"
+        exists = target in v
+        old = _read_col(v[target]) if exists else [None] * n
+        sym_col = next((c for c in ("geneName", "gene_name") if c in v and c != target), None)
+        sym = _read_col(v[sym_col]) if sym_col else (_read_col(v[idx]) if idx != target else old)
+        if ids is not None and len(ids) != n:
+            raise ValueError(f"{path}: ids has {len(ids)} entries for {n} genes")
+
+        has = [o is not None and o.startswith("ENS") for o in old]
+        remapped, blocked = remap_ids([o for o, h in zip(old, has) if h], table)
+        new, it = list(old), iter(remapped)
+        for i, h in enumerate(has):
+            if h:
+                new[i] = next(it)
+        taken = {x for x, h in zip(new, has) if h}
+        s2i = symbol_to_id(table)
+        filled = fill_blocked = 0
+        for i, h in enumerate(has):
+            if h:
+                continue
+            c = ids[i] if ids is not None else s2i.get(sym[i]) if sym[i] is not None else None
+            if c is None or (isinstance(c, float) and np.isnan(c)) or not str(c).startswith("ENS"):
+                continue
+            if c in taken:
+                fill_blocked += 1
+                continue
+            new[i] = c
+            taken.add(c)
+            filled += 1
+        changed = sum(h and a != b for h, a, b in zip(has, old, new))
+        ens_old = [o for o in old if o is not None and o.startswith("ENS")]
+        ens_new = [x for x in new if x is not None and x.startswith("ENS")]
+        out = {"path": str(path), "target": target if exists and target != idx else
+               ("index" if target == idx else "geneID (new)"),
+               "genes": n, "had_id": len(ens_old), "ids_changed": changed,
+               "kept_to_avoid_duplicate": blocked, "filled": filled, "fill_blocked": fill_blocked,
+               "still_missing": n - len(ens_new),
+               "duplicate_ids_before": len(ens_old) - len(set(ens_old)),
+               "duplicate_ids_after": len(ens_new) - len(set(ens_new))}
+        if dry_run or not (changed or filled):
+            return out
+
+        write_elem = _write_elem()
+        st = h5py.special_dtype(vlen=str)
+        if exists and "geneID_original" not in v:
+            write_elem(v, "geneID_original", np.array(["" if o is None else o for o in old], dtype=object))
+            _add_to_column_order(v, "geneID_original")
+        if target == idx:                       # an index: plain strings, attrs kept
+            attrs = dict(v[idx].attrs)
+            del v[idx]
+            d = v.create_dataset(idx, data=np.array(new, dtype=object), dtype=st)
+            for k, val in attrs.items():
+                d.attrs[k] = val
+        elif not exists or isinstance(v[target], h5py.Group):
+            if exists:
+                del v[target]
+            write_elem(v, target, pd.Categorical(new))
+            _add_to_column_order(v, target)
+        else:                                    # a plain column: '' where missing
+            attrs = dict(v[target].attrs)
+            del v[target]
+            d = v.create_dataset(target, data=np.array(["" if x is None else x for x in new],
+                                                       dtype=object), dtype=st)
+            for k, val in attrs.items():
+                d.attrs[k] = val
+    return out
+
+
 def h5ad_id_map(path) -> dict:
     """{old id: new id} recorded in an h5ad by remap_h5ad (empty if it was never remapped)."""
     import h5py
