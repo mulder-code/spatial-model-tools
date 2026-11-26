@@ -35,10 +35,16 @@ PROTOCOLS = ("default", "default_scanpy", "Linnarsson", "BGI_ICH_C4")
 
 
 def load_gene_table(path) -> pd.DataFrame:
-    """Symbol -> Ensembl id, first id per symbol."""
+    """Symbol -> Ensembl id, one id per symbol.
+
+    A table with a `primary` column (smtools.reference.genes, HPA-priority) uses its
+    primary rows; an older two-column table uses the first id listed per symbol.
+    """
     t = pd.read_csv(path)
     if not {"geneID", "geneName"} <= set(t.columns):
         raise ValueError(f"{path}: gene table needs columns geneID, geneName")
+    if "primary" in t.columns:
+        t = t[t["primary"].astype(str).str.lower() == "true"]
     return t.drop_duplicates(subset="geneName", keep="first")
 
 

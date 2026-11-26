@@ -40,3 +40,8 @@
 - Default figure-label marker panels `markers_brain_human/mouse.txt` and
   `smtools.reference.marker_panel()`; derived from the markers used across Jan's projects.
   Labels only; projects (repo 3) pass their own.
+- `smtools.reference.genes`: one human gene-id table, HPA-priority (protein-coding ids as the
+  Human Protein Atlas uses them), then Ensembl incl. non-coding; every id maps to its symbol,
+  exactly one primary id per symbol, with the rule recorded. `remap_h5ad` gives existing
+  files those ids (old ids kept in var/geneID_original). Fixes 1,363 protein-coding genes
+  (PCP4, ACTG1, ACTN4, ...) that failed to match HPA on Ensembl id.

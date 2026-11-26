@@ -1,0 +1,37 @@
+import anndata
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+
+from smtools.reference.genes import build, id_to_symbol, remap_h5ad, symbol_to_id
+
+
+def test_hpa_priority(tmp_path):
+    (tmp_path / "hpa.csv").write_text("﻿geneID,geneName\nENSG01,PCP4\nENSG05,GFAP\n")
+    (tmp_path / "ens.csv").write_text(
+        "geneID,geneName\nENSG99,PCP4\nENSG01,PCP4\nENSG05,GFAP\nENSG07.3,MALAT1\n"
+        "ENSG20,XLOC\nENSG21,XLOC\nENSG30,YLOC\nENSG31,YLOC\n")
+    (tmp_path / "old.csv").write_text("geneID,geneName\nENSG21.4,XLOC\n")
+    t = build(tmp_path / "hpa.csv", tmp_path / "ens.csv", tmp_path / "old.csv")
+    s2i, i2s = symbol_to_id(t), id_to_symbol(t)
+    assert s2i["PCP4"] == "ENSG01" and i2s["ENSG99"] == "PCP4"     # HPA wins; alt id still maps
+    assert s2i["MALAT1"] == "ENSG07"                                # non-coding, version stripped
+    assert s2i["XLOC"] == "ENSG21"                                  # the id shared with the older table
+    rules = t[t.primary].set_index("geneName")["rule"]
+    assert rules["PCP4"] == "hpa" and rules["XLOC"] == "older_id" and rules["YLOC"] == "first"
+    assert t.groupby("geneName")["primary"].sum().eq(1).all()        # one primary id per symbol
+
+
+def test_remap_h5ad(tmp_path):
+    t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99"], "geneName": ["PCP4", "PCP4"],
+                      "primary": [True, False], "rule": "hpa", "in_hpa": [True, False]})
+    a = anndata.AnnData(X=sp.csr_matrix(np.ones((2, 2))),
+                        var=pd.DataFrame({"geneName": ["PCP4", "NEW1"]}, index=["ENSG99", "ENSGX"]))
+    p = tmp_path / "s.h5ad"
+    a.write_h5ad(p)
+    assert remap_h5ad(p, t)["ids_changed"] == 1               # dry run reports, writes nothing
+    assert list(anndata.read_h5ad(p).var_names) == ["ENSG99", "ENSGX"]
+    r = remap_h5ad(p, t, dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert list(b.var_names) == ["ENSG01", "ENSGX"] and list(b.var["geneID_original"]) == ["ENSG99", "ENSGX"]
+    assert r["duplicate_ids_after"] == 0
