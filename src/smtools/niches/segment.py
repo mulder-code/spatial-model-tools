@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 DEFAULTS = {"lane_width": 10, "target_counts": 5000, "resolution": 0.8, "mode": "basic",
             "n_comps": 50, "n_neighbors": 15, "harmony_max_iter": 50, "seed": 0,
             "min_votes": 3, "fill_k": 10, "column": "L1_region_cluster", "obs_filter": None,
+            "stability_seeds": 5,
             "large": {"n_batches": 2, "downsample": 10, "knn_k": 15, "harmony_max_iter": 20}}
 
 
@@ -143,6 +144,9 @@ def segment_l1(sections: dict, out_dir: str, params: dict | None = None,
     else:
         graph = _large_mode_cluster(ad, p)
     log.info("%d niches [%.1f min]", ad.obs["leiden"].nunique(), (time.time() - t0) / 60)
+    if p["stability_seeds"]:
+        qc["stability"] = leiden_stability(graph, p["resolution"], p["seed"],
+                                           p["stability_seeds"])
 
     # ---- consensus per raster bin, write, collect template labels
     lane_lab = ad.obs["leiden"].astype(int)
@@ -191,6 +195,45 @@ def segment_l1(sections: dict, out_dir: str, params: dict | None = None,
     log.info("L1 done: %d niches, template + labels in %s [%.1f min]", qc["niches"], out_dir,
              qc["minutes"])
     return qc
+
+
+def leiden_stability(graph, resolution: float, seed: int, n_seeds: int) -> dict:
+    """Rerun Leiden on the same graph with other seeds and report how stable the partition is.
+
+    Diagnostic only: the written labels are always the main seed's. For each niche, the
+    best Jaccard overlap with any niche of each alternative run is averaged over the
+    runs: near 1 means the niche reappears, low means it splits or merges between runs.
+    """
+    import scanpy as sc
+    from sklearn.metrics import adjusted_rand_score
+
+    main = graph.obs["leiden"].astype(int).to_numpy()
+    aris, jac = [], {int(c): [] for c in np.unique(main)}
+    counts = []
+    for s in range(seed + 1, seed + 1 + n_seeds):
+        sc.tl.leiden(graph, resolution, flavor="igraph", n_iterations=2, directed=False,
+                     random_state=s, key_added="_leiden_alt")
+        alt = graph.obs["_leiden_alt"].astype(int).to_numpy()
+        aris.append(float(adjusted_rand_score(main, alt)))
+        counts.append(int(len(np.unique(alt))))
+        ct = pd.crosstab(main, alt)
+        inter = ct.to_numpy()
+        union = ct.sum(1).to_numpy()[:, None] + ct.sum(0).to_numpy()[None, :] - inter
+        best = (inter / union).max(axis=1)
+        for c, b in zip(ct.index, best):
+            jac[int(c)].append(float(b))
+    del graph.obs["_leiden_alt"]
+    per = {c: round(float(np.mean(v)), 3) for c, v in jac.items()}
+    unstable = sorted((c for c, v in per.items() if v < 0.5), key=lambda c: per[c])
+    out = {"seeds": n_seeds, "ari_median": round(float(np.median(aris)), 3),
+           "ari_min": round(float(np.min(aris)), 3), "niche_counts": counts,
+           "per_niche_jaccard": per, "unstable_niches": unstable,
+           "note": "labels are the main seed's; this only reports how a different seed "
+                   "would have partitioned the same graph. per_niche_jaccard < 0.5: the "
+                   "niche usually splits or merges"}
+    log.info("Leiden stability over %d seeds: ARI median %.3f (min %.3f), niche counts %s, "
+             "unstable niches %s", n_seeds, out["ari_median"], out["ari_min"], counts, unstable)
+    return out
 
 
 def _large_mode_hvgs(ad, samples, conditions, p):

@@ -109,6 +109,10 @@ def test_segment(project, mode):
     assert tpl.transform.within_axis and len(tpl.labels) == len(tpl.bin_ID)
     if mode == "basic":
         assert qc["lane_vs_written_agreement"] > 0.8
+    st = qc["stability"]
+    assert st["seeds"] == 5 and 0 <= st["ari_min"] <= st["ari_median"] <= 1
+    if mode == "basic":
+        assert st["ari_median"] > 0.8 and not st["unstable_niches"]
     run = json.loads((out / "run.json").read_text())
     assert run["params"]["mode"] == mode
     assert ("written" in qc["samples"]["S0"]) == (mode == "basic")  # write=False touches nothing

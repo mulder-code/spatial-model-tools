@@ -77,5 +77,6 @@ old clustered lane-bin matrix).
 | `harmony_max_iter` | 50 | |
 | `seed` | 0 | seeds PCA, harmony, UMAP, Leiden and the subsample |
 | `min_votes`, `fill_k` | 3, 10 | consensus |
+| `stability_seeds` | 5 | extra Leiden seeds on the same graph; `qc.json` → `stability` reports ARI between seeds and per-niche Jaccard (labels unchanged) |
 | `obs_filter` | null | e.g. `in_tissue` |
 | `large.n_batches`, `large.downsample`, `large.knn_k`, `large.harmony_max_iter` | 2, 10, 15, 20 | |

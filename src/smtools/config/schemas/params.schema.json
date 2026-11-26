@@ -143,6 +143,12 @@
         },
         "note": {
           "type": "string"
+        },
+        "stability_seeds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 5,
+          "description": "extra Leiden seeds run on the same graph to report partition stability in qc.json (labels unchanged); 0 to skip"
         }
       }
     }
