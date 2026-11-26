@@ -75,21 +75,33 @@ def id_to_symbol(table: pd.DataFrame) -> pd.Series:
 
 
 def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
-    """Give an h5ad's genes the table's primary Ensembl id (looked up by var/geneName).
+    """Give an h5ad's genes the table's primary Ensembl id, in place (via h5py).
 
-    The previous ids are kept in var/geneID_original. Genes whose symbol the table doesn't
-    know keep their id. In place, via h5py; with dry_run nothing is written.
+    The lookup goes through the EXISTING id: id -> its symbol in the table -> that symbol's
+    primary id. (Going through var/geneName would be wrong where a source made a duplicate
+    symbol unique, e.g. MATR3 / MATR3-1 are two different genes.) An id is never changed
+    into one the file already has, so no duplicates are created; those are reported as
+    kept_to_avoid_duplicate. Previous ids go to var/geneID_original. dry_run writes nothing.
     """
     import h5py
     import numpy as np
 
-    s2i = symbol_to_id(table)
+    s2i, i2s = symbol_to_id(table), id_to_symbol(table)
     with h5py.File(path, "r" if dry_run else "r+") as f:
         v = f["var"]
         idx = v.attrs.get("_index", "_index")
         dec = lambda a: np.array([x.decode() if isinstance(x, bytes) else str(x) for x in a])  # noqa: E731
-        old, names = dec(v[idx][:]), dec(v["geneName"][:])
-        new = np.array([s2i.get(n, o) for o, n in zip(old, names)], dtype=object)
+        old = dec(v[idx][:])
+        target = [s2i.get(i2s.get(o.split(".")[0], ""), o) for o in old]
+        taken, new, blocked = set(old), [], 0
+        for o, tg in zip(old, target):
+            if tg != o and tg in taken:
+                new.append(o)
+                blocked += 1
+            else:
+                new.append(tg)
+                taken.add(tg)
+        new = np.array(new, dtype=object)
         changed = int((new != old).sum())
         if not dry_run and changed:
             st = h5py.special_dtype(vlen=str)
@@ -105,6 +117,7 @@ def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
             for k, val in attrs.items():
                 d.attrs[k] = val
     return {"path": str(path), "genes": int(len(old)), "ids_changed": changed,
+            "kept_to_avoid_duplicate": blocked,
             "duplicate_ids_after": int(len(new) - len(set(new)))}
 
 

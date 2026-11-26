@@ -22,6 +22,18 @@ def test_hpa_priority(tmp_path):
     assert t.groupby("geneName")["primary"].sum().eq(1).all()        # one primary id per symbol
 
 
+def test_remap_never_creates_duplicates(tmp_path):
+    t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99"], "geneName": ["MATR3", "MATR3"],
+                      "primary": [True, False], "rule": "hpa", "in_hpa": [True, False]})
+    a = anndata.AnnData(X=sp.csr_matrix(np.ones((2, 2))),
+                        var=pd.DataFrame({"geneName": ["MATR3", "MATR3-1"]}, index=["ENSG99", "ENSG01"]))
+    p = tmp_path / "s.h5ad"
+    a.write_h5ad(p)
+    r = remap_h5ad(p, t, dry_run=False)
+    assert r["kept_to_avoid_duplicate"] == 1 and r["duplicate_ids_after"] == 0
+    assert list(anndata.read_h5ad(p).var_names) == ["ENSG99", "ENSG01"]
+
+
 def test_remap_h5ad(tmp_path):
     t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99"], "geneName": ["PCP4", "PCP4"],
                       "primary": [True, False], "rule": "hpa", "in_hpa": [True, False]})
