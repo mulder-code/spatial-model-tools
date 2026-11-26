@@ -14,6 +14,7 @@ dependencies = ["numpy", "pandas", "scipy", "anndata", "h5py"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+parquet = ["pyarrow"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/smtools"]
