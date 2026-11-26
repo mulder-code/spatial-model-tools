@@ -38,3 +38,19 @@ Files converted before smtools may differ:
 - sections imported with a rotation carry `uns/angle_degrees` ≠ 0 and `obs/x_original`, `obs/y_original`.
 
 Readers should use `var/geneName` and `obsm/spatial` when they're present.
+
+# Project cell h5ad (single-nucleus)
+
+Written by `smtools.io.cells` (`python -m smtools.io.run_import --cells`) to
+`<experiments>/<project>/cell_h5ad/<sample_id>.h5ad`.
+
+| Field | |
+|---|---|
+| `X` | **raw counts**, cells × genes, CSR, never normalised |
+| `var` | index = Ensembl id (`geneID`), column `geneName` |
+| `obs` | index = cell id; `dataset`, `condition`, `sample_origin` |
+| `uns` | `sample_id`, `condition`, `sex`, `sample_origin`, `bias`, `free_text` |
+
+Symbols are mapped to Ensembl ids with the table named in design `references.gene_ids`.
+**Different tables give different gene sets**, so record which one each project used.
+Genes without an Ensembl id, and symbols starting with `mt-` (any case), are dropped.

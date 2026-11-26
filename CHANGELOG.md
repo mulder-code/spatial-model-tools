@@ -32,3 +32,7 @@
   human table ships with the package; builders for HGNC (gene pool + gene loci), MGI
   biotypes and orthogroups; reference-folder lookup via `machine.json` `roots.reference`.
   `docs/reference.md`.
+- `smtools.io.cells`: single-nucleus import (protocols default, default_scanpy, Linnarsson,
+  BGI_ICH_C4), ported from claude_spatial `C1_import.py`; fully sparse; reproduces production
+  cell_h5ad exactly on 4 samples (3 protocols, 2 projects) given the gene table that project
+  used. `run_import --cells`.

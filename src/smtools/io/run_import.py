@@ -1,7 +1,12 @@
-"""Import every included spatial sample of a design.json into project h5ad files.
+"""Import a design.json's included samples into project h5ad files.
 
     python -m smtools.io.run_import --design design.json [--params params.json]
            [--machine machine.json] [--samples A,B] [--overwrite] [--dry-run]
+           [--cells]      single-nucleus samples instead of spatial ones
+
+Cell samples resolve against machine roots.cell_input and go to
+<roots.experiments>/<project>/cell_h5ad/<sample_id>.h5ad; symbols are mapped to Ensembl ids
+with the table named in design references.gene_ids (looked up by smtools.reference.find).
 
 Sources resolve against machine roots.spatial_input; outputs go to
 <roots.experiments>/<project>/spatial_h5ad/<sample_id>_gem.h5ad. Existing outputs are
@@ -71,6 +76,74 @@ def plan(design: dict, machine: dict, samples=None, overwrite=False) -> list:
     return rows
 
 
+def plan_cells(design: dict, machine: dict, samples=None, overwrite=False) -> list:
+    from .cells import PROTOCOLS
+
+    out_dir = os.path.join(machine["roots"]["experiments"], design["project"], "cell_h5ad")
+    root = machine["roots"].get("cell_input", "")
+    wanted = set(samples) if samples else None
+    rows = []
+    for s in design.get("cell_samples", []):
+        sid = s["sample_id"]
+        if wanted is not None and sid not in wanted:
+            continue
+        src = resolve(root, s["file"]) if s["file"] else ""
+        out = os.path.join(out_dir, f"{sid}.h5ad")
+        row = {"sample_id": sid, "src": src, "out": out, "action": "import", "reason": ""}
+        if s["status"] != "include":
+            row.update(action="skip", reason=f"excluded: {s.get('exclude_reason', '')}")
+        elif os.path.exists(out) and not overwrite:
+            row.update(action="skip", reason="output exists (use --overwrite)")
+        elif s.get("file_type", "h5ad") != "h5ad" or s.get("load_protocol", "default") not in PROTOCOLS:
+            row.update(action="refuse", reason=f"{s.get('file_type')}/{s.get('load_protocol')} "
+                                               f"has no smtools reader yet")
+        elif not src or not os.path.exists(src):
+            row.update(action="refuse", reason=f"source not found: {src or '(no file)'}")
+        rows.append(row)
+    return rows
+
+
+def _gene_table(design):
+    from ..reference import find, search_path
+    from .cells import load_gene_table
+
+    name = design.get("references", {}).get("gene_ids")
+    if not name:
+        return None
+    path = find(name)
+    if path is None:
+        raise FileNotFoundError(
+            f"gene table {name!r} (design references.gene_ids) not found in "
+            f"{[str(d) for d in search_path()]}. Name one of the files there explicitly.")
+    return load_gene_table(path)
+
+
+def run_cells(design_path, machine_path=None, samples=None, overwrite=False, dry_run=False):
+    from .cells import import_cell_sample
+
+    design = load_design(design_path)
+    machine = load_machine(machine_path)
+    rows = plan_cells(design, machine, samples, overwrite)
+    for r in rows:
+        log.info("%-28s %-7s %s", r["sample_id"], r["action"], r["reason"])
+    if dry_run or not any(r["action"] == "import" for r in rows):
+        return rows
+    gt = _gene_table(design)
+    by_id = {s["sample_id"]: s for s in design["cell_samples"]}
+    for r in rows:
+        if r["action"] != "import":
+            continue
+        summary = import_cell_sample(r["src"], r["out"], by_id[r["sample_id"]], gt)
+        r.update(action="imported", summary=summary)
+        entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"),
+                 "sample_id": r["sample_id"], "source": r["src"],
+                 "design": os.path.abspath(design_path),
+                 "gene_table": design.get("references", {}).get("gene_ids"), "summary": summary}
+        with open(os.path.join(os.path.dirname(r["out"]), "import_log.jsonl"), "a") as f:
+            f.write(json.dumps(entry) + "\n")
+    return rows
+
+
 def run(design_path, params_path=None, machine_path=None, samples=None,
         overwrite=False, dry_run=False) -> list:
     from .gem import gem_to_h5ad
@@ -117,10 +190,14 @@ def main(argv=None):
     ap.add_argument("--samples", help="comma-separated sample ids (default: all included)")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--cells", action="store_true", help="import cell_samples instead")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    rows = run(a.design, a.params, a.machine,
-               a.samples.split(",") if a.samples else None, a.overwrite, a.dry_run)
+    smp = a.samples.split(",") if a.samples else None
+    if a.cells:
+        rows = run_cells(a.design, a.machine, smp, a.overwrite, a.dry_run)
+    else:
+        rows = run(a.design, a.params, a.machine, smp, a.overwrite, a.dry_run)
     counts = {}
     for r in rows:
         counts[r["action"]] = counts.get(r["action"], 0) + 1
