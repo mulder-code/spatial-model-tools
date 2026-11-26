@@ -4,26 +4,64 @@
   "title": "Machine: where it RUNS",
   "description": "Per computer, never per experiment, never committed. Default location ~/.config/smtools/machine.json (override with SMTOOLS_MACHINE).",
   "type": "object",
-  "required": ["schema", "roots"],
+  "required": [
+    "schema",
+    "roots"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": {"const": "smtools.machine/1"},
-    "name": {"type": "string"},
-    "note": {"type": "string"},
+    "schema": {
+      "const": "smtools.machine/1"
+    },
+    "name": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string"
+    },
     "roots": {
       "type": "object",
-      "required": ["experiments", "spatial_input"],
+      "required": [
+        "experiments",
+        "spatial_input"
+      ],
       "additionalProperties": false,
       "properties": {
-        "experiments": {"type": "string", "description": "Holds <project>/spatial_h5ad, M1_models, ..."},
-        "spatial_input": {"type": "string", "description": "Raw spatial files; design 'file' paths resolve here."},
-        "cell_input": {"type": "string", "description": "Raw single-nucleus files."}
+        "experiments": {
+          "type": "string",
+          "description": "Holds <project>/spatial_h5ad, M1_models, ..."
+        },
+        "spatial_input": {
+          "type": "string",
+          "description": "Raw spatial files; design 'file' paths resolve here."
+        },
+        "cell_input": {
+          "type": "string",
+          "description": "Raw single-nucleus files."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Reference tables (gene loci, MGI biotypes, orthogroups); see smtools.reference."
+        }
       }
     },
-    "scratch": {"type": "string", "description": "Temporary files for large sorts."},
-    "envs": {"type": "object", "additionalProperties": {"type": "string"},
-             "description": "Interpreter per conda env, e.g. spatial, metal."},
-    "workers": {"type": "integer", "minimum": 1},
-    "memory_gb": {"type": "number"}
+    "scratch": {
+      "type": "string",
+      "description": "Temporary files for large sorts."
+    },
+    "envs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Interpreter per conda env, e.g. spatial, metal."
+    },
+    "workers": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "memory_gb": {
+      "type": "number"
+    }
   }
 }

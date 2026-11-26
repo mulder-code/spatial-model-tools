@@ -27,3 +27,8 @@
   seeded, labels written as one h5ad column with the previous labels kept as `_prev`, every
   run writes its own template, and large mode uses the same transform as basic (the original
   re-normalised already-scaled sub-batch data, which no template can reproduce).
+- `smtools.reference`: gene-pool policy (mito/ribosomal), ported from claude_spatial
+  `gene_pool.py` with identical decisions and reasons on 5 real panels; the HGNC-derived
+  human table ships with the package; builders for HGNC (gene pool + gene loci), MGI
+  biotypes and orthogroups; reference-folder lookup via `machine.json` `roots.reference`.
+  `docs/reference.md`.
