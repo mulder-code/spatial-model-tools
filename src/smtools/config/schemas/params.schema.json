@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "smtools.params/1",
+  "title": "Analysis parameters: how the analysis is DONE",
+  "description": "Changing a value here changes results. A copy is stamped beside every output.",
+  "type": "object",
+  "required": ["schema"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "smtools.params/1"},
+    "note": {"type": "string"},
+    "import": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bin_size": {"type": "integer", "minimum": 1, "default": 10,
+                     "description": "Raster bin size in raw coordinate units (10 = 5 um). Not the coordinate unit."},
+        "chunk": {"type": "integer", "minimum": 1000, "default": 20000000},
+        "tissue_mask": {"type": "boolean", "default": false,
+                        "description": "Add obs/in_tissue from the shipped cell segmentation (parquet sources)."},
+        "note": {"type": "string"}
+      }
+    }
+  }
+}

@@ -26,5 +26,6 @@ repository will be published on GitHub, so everything in it is public.
 - `src/smtools/io`: raw data (Stereo-seq GEM/parquet, CITE protein, snRNA) -> project h5ad
 - `src/smtools/reference`: gene pool (mito/ribosomal) and orthologue tables
 - `src/smtools/niches`: project new sections into released niche templates
+- `src/smtools/config`: design / params / machine JSON, schemas, legacy yaml converter
 - `src/smtools/formats`: versioned readers for released model files
 - `docs/model_format.md`: the model format spec

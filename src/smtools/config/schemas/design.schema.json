@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "smtools.design/1",
+  "title": "Experiment design: what the experiment IS",
+  "description": "Samples, their files and metadata. Travels with the data. Analysis settings go in params.json, machine paths in machine.json.",
+  "type": "object",
+  "required": ["schema", "project", "species", "spatial_samples"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "smtools.design/1"},
+    "project": {"type": "string", "description": "Project folder name under the experiments root."},
+    "experiment_id": {"type": "string"},
+    "species": {"type": "string", "description": "Default species; a sample may override it."},
+    "tissue": {"type": "string"},
+    "taxon": {"type": "string"},
+    "note": {"type": "string", "description": "Free text. JSON has no comments: put explanations here."},
+    "references": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gene_ids": {"type": "string", "description": "Cached gene symbol <-> Ensembl ID table."},
+        "ensembl_dataset": {"type": "string", "description": "BioMart dataset the gene_ids table came from."},
+        "orthogroups": {"type": "string"},
+        "orthogroup_key": {"type": "string"},
+        "niche_template": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    },
+    "spatial_samples": {"type": "array", "items": {"$ref": "#/$defs/spatial_sample"}},
+    "cell_samples": {"type": "array", "items": {"$ref": "#/$defs/cell_sample"}},
+    "provenance": {"type": "object", "description": "Where this file came from (converter, source yaml, date)."}
+  },
+  "$defs": {
+    "status": {
+      "type": "string", "enum": ["include", "exclude"],
+      "description": "exclude needs an exclude_reason."
+    },
+    "common": {
+      "type": "object",
+      "required": ["sample_id", "file", "status"],
+      "properties": {
+        "sample_id": {"type": "string"},
+        "file": {"type": "string", "description": "Relative to the machine's input root for this modality, or absolute."},
+        "status": {"$ref": "#/$defs/status"},
+        "exclude_reason": {"type": "string"},
+        "species": {"type": "string"},
+        "sex": {"type": "string"},
+        "condition": {"type": "string"},
+        "sample_origin": {"type": "string"},
+        "note": {"type": "string"},
+        "metadata": {"type": "object", "description": "Any further per-sample fields (donor, age, block, group, ...)."}
+      },
+      "if": {"properties": {"status": {"const": "exclude"}}},
+      "then": {"required": ["exclude_reason"]}
+    },
+    "spatial_sample": {
+      "allOf": [{"$ref": "#/$defs/common"}],
+      "properties": {
+        "sample_id": {}, "file": {}, "status": {}, "exclude_reason": {}, "species": {}, "sex": {},
+        "condition": {}, "sample_origin": {}, "note": {}, "metadata": {},
+        "platform": {"type": "string", "description": "Stereo, VisiumHD, Xenium, ..."},
+        "file_type": {"type": "string"},
+        "chip_id": {"type": "string"},
+        "url": {"type": "string"},
+        "rotation_degrees": {"type": "number", "description": "Clockwise rotation applied at import."},
+        "rows_to_skip": {"type": "integer"},
+        "protein_file": {"type": "string", "description": "Stereo-CITE protein GEM for the same chip."},
+        "import_record": {"type": "object", "description": "What an earlier import produced (rows, counts, shift). Informational."}
+      },
+      "additionalProperties": false
+    },
+    "cell_sample": {
+      "allOf": [{"$ref": "#/$defs/common"}],
+      "properties": {
+        "sample_id": {}, "file": {}, "status": {}, "exclude_reason": {}, "species": {}, "sex": {},
+        "condition": {}, "sample_origin": {}, "note": {}, "metadata": {},
+        "file_type": {"type": "string"},
+        "load_protocol": {"type": "string"},
+        "barcode_index": {"type": "string"},
+        "split": {"type": "string"},
+        "bias": {"type": "string", "description": "Known sampling bias, e.g. 'NeuN & OLIG2 negative'."}
+      },
+      "additionalProperties": false
+    }
+  }
+}

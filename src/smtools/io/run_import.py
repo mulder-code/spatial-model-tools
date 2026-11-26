@@ -1,0 +1,131 @@
+"""Import every included spatial sample of a design.json into project h5ad files.
+
+    python -m smtools.io.run_import --design design.json [--params params.json]
+           [--machine machine.json] [--samples A,B] [--overwrite] [--dry-run]
+
+Sources resolve against machine roots.spatial_input; outputs go to
+<roots.experiments>/<project>/spatial_h5ad/<sample_id>_gem.h5ad. Existing outputs are
+skipped unless --overwrite. Every run appends one line per sample to import_log.jsonl
+in that folder, with the params used, so each h5ad records how it was made.
+
+Not handled yet, and refused with a reason rather than imported wrongly:
+  - rotation_degrees != 0 (the legacy S1_import rotated at import)
+  - comma-separated .csv sources and non-Stereo platforms
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import logging
+import os
+
+from ..config import load_design, load_machine, load_params, resolve, sample_species
+
+log = logging.getLogger(__name__)
+
+GEM_SUFFIXES = (".gem", ".gem.gz", ".txt", ".txt.gz", ".tsv", ".tsv.gz", ".parquet")
+
+
+def _sniff_tab(path) -> bool:
+    import gzip
+
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rt") as f:
+        for ln in f:
+            if not ln.startswith("#"):
+                return "\t" in ln
+    return False
+
+
+def plan(design: dict, machine: dict, samples=None, overwrite=False) -> list:
+    """One entry per spatial sample: what would happen to it, and why."""
+    out_dir = os.path.join(machine["roots"]["experiments"], design["project"], "spatial_h5ad")
+    wanted = set(samples) if samples else None
+    rows = []
+    for s in design["spatial_samples"]:
+        sid = s["sample_id"]
+        if wanted is not None and sid not in wanted:
+            continue
+        src = resolve(machine["roots"]["spatial_input"], s["file"]) if s["file"] else ""
+        out = os.path.join(out_dir, f"{sid}_gem.h5ad")
+        row = {"sample_id": sid, "src": src, "out": out, "action": "import", "reason": ""}
+        if s["status"] != "include":
+            row.update(action="skip", reason=f"excluded: {s.get('exclude_reason', '')}")
+        elif os.path.exists(out) and not overwrite:
+            row.update(action="skip", reason="output exists (use --overwrite)")
+        elif s.get("platform", "Stereo") != "Stereo":
+            row.update(action="refuse", reason=f"platform {s['platform']} has no smtools reader yet")
+        elif s.get("rotation_degrees", 0) != 0:
+            row.update(action="refuse", reason=f"rotation {s['rotation_degrees']} deg is not "
+                                               f"supported by smtools import yet")
+        elif not src or not os.path.exists(src):
+            row.update(action="refuse", reason=f"source not found: {src or '(no file)'}")
+        elif not src.endswith(GEM_SUFFIXES) and not _sniff_tab(src):
+            row.update(action="refuse", reason="not a tab-separated GEM or a parquet file")
+        rows.append(row)
+    if wanted:
+        missing = wanted - {r["sample_id"] for r in rows}
+        for sid in sorted(missing):
+            rows.append({"sample_id": sid, "action": "refuse", "reason": "not in design.json"})
+    return rows
+
+
+def run(design_path, params_path=None, machine_path=None, samples=None,
+        overwrite=False, dry_run=False) -> list:
+    from .gem import gem_to_h5ad
+    from .stereo_parquet import true_length  # noqa: F401  (fail early if pyarrow is missing)
+
+    design = load_design(design_path)
+    params = load_params(params_path)
+    machine = load_machine(machine_path)
+    rows = plan(design, machine, samples, overwrite)
+    for r in rows:
+        log.info("%-28s %-7s %s", r["sample_id"], r["action"], r["reason"])
+    if dry_run:
+        return rows
+    p = params["import"]
+    by_id = {s["sample_id"]: s for s in design["spatial_samples"]}
+    for r in rows:
+        if r["action"] != "import":
+            continue
+        s = by_id[r["sample_id"]]
+        out_dir = os.path.dirname(r["out"])
+        tmp = os.path.join(machine.get("scratch") or out_dir, f".tmp_{r['sample_id']}")
+        summary = gem_to_h5ad(r["src"], out_dir, r["sample_id"], sample_species(design, s),
+                              s.get("condition", "control"), p["bin_size"], p["chunk"], tmp)
+        if p.get("tissue_mask") and r["src"].endswith(".parquet"):
+            from .tissue_mask import cell_mask_from_parquet, write_in_tissue
+
+            summary["in_tissue_fraction"] = write_in_tissue(
+                summary["path"], cell_mask_from_parquet(r["src"], bin_size=p["bin_size"]))
+        r.update(action="imported", summary=summary)
+        entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"),
+                 "sample_id": r["sample_id"], "source": r["src"],
+                 "design": os.path.abspath(design_path), "params": params["import"],
+                 "summary": summary}
+        with open(os.path.join(out_dir, "import_log.jsonl"), "a") as f:
+            f.write(json.dumps(entry) + "\n")
+    return rows
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--design", required=True)
+    ap.add_argument("--params")
+    ap.add_argument("--machine")
+    ap.add_argument("--samples", help="comma-separated sample ids (default: all included)")
+    ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    rows = run(a.design, a.params, a.machine,
+               a.samples.split(",") if a.samples else None, a.overwrite, a.dry_run)
+    counts = {}
+    for r in rows:
+        counts[r["action"]] = counts.get(r["action"], 0) + 1
+    print(json.dumps(counts))
+
+
+if __name__ == "__main__":
+    main()
