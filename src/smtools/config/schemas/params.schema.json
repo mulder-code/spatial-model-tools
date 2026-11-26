@@ -4,21 +4,146 @@
   "title": "Analysis parameters: how the analysis is DONE",
   "description": "Changing a value here changes results. A copy is stamped beside every output.",
   "type": "object",
-  "required": ["schema"],
+  "required": [
+    "schema"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": {"const": "smtools.params/1"},
-    "note": {"type": "string"},
+    "schema": {
+      "const": "smtools.params/1"
+    },
+    "note": {
+      "type": "string"
+    },
     "import": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bin_size": {"type": "integer", "minimum": 1, "default": 10,
-                     "description": "Raster bin size in raw coordinate units (10 = 5 um). Not the coordinate unit."},
-        "chunk": {"type": "integer", "minimum": 1000, "default": 20000000},
-        "tissue_mask": {"type": "boolean", "default": false,
-                        "description": "Add obs/in_tissue from the shipped cell segmentation (parquet sources)."},
-        "note": {"type": "string"}
+        "bin_size": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "Raster bin size in raw coordinate units (10 = 5 um). Not the coordinate unit."
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 1000,
+          "default": 20000000
+        },
+        "tissue_mask": {
+          "type": "boolean",
+          "default": false,
+          "description": "Add obs/in_tissue from the shipped cell segmentation (parquet sources)."
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "l1_niches": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "L1 niche segmentation (smtools.niches). Lane bins are lane_width raster bins wide and cut every target_counts transcripts; the raster bin size itself comes from import.bin_size.",
+      "properties": {
+        "mode": {
+          "enum": [
+            "basic",
+            "large"
+          ],
+          "default": "basic",
+          "description": "large: HVGs per sub-batch intersected, Leiden on a subsample + kNN; for many sections"
+        },
+        "lane_width": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "lane width in raster bins"
+        },
+        "target_counts": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 5000,
+          "description": "counts per lane bin; also the normalize_total target"
+        },
+        "resolution": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 0.8
+        },
+        "n_comps": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 50
+        },
+        "n_neighbors": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 15
+        },
+        "harmony_max_iter": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 50
+        },
+        "seed": {
+          "type": "integer",
+          "default": 0,
+          "description": "seeds harmony, PCA, UMAP, Leiden and the subsample, so a rerun reproduces"
+        },
+        "min_votes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 3,
+          "description": "lane votes (of 4) needed to label a raster bin outright"
+        },
+        "fill_k": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "nearest labelled bins used for bins without a clear vote"
+        },
+        "column": {
+          "type": "string",
+          "default": "L1_region_cluster"
+        },
+        "obs_filter": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "obs column; only rows where it is true are binned (e.g. in_tissue)"
+        },
+        "large": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "n_batches": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 2
+            },
+            "downsample": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 10
+            },
+            "knn_k": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 15
+            },
+            "harmony_max_iter": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 20
+            }
+          }
+        },
+        "note": {
+          "type": "string"
+        }
       }
     }
   }

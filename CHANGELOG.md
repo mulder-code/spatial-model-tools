@@ -17,3 +17,13 @@
 - `smtools.io.run_import`: imports every included spatial sample of a design.json; skips
   existing outputs, refuses what it can't import yet (rotation, comma csv, non-Stereo)
   with a reason, and appends provenance to `import_log.jsonl`.
+- `smtools.niches`: L1 niche segmentation (basic and large modes), ported from claude_spatial
+  `S2_adaptive.py`; label transfer into existing niches (`S2_project.py`); templates from
+  labelled sections, on a gene or orthogroup axis (`S2_template_counts.py`) or from an old
+  clustered matrix (`S2_template.py`). `python -m smtools.niches segment|project`,
+  `params.json` section `l1_niches`, `docs/niches.md`.
+  Lane layouts and lane counts are identical to production (human_cortex_cite_seq, 5M bins).
+  Changes from the original: explicit normalisation target (= target_counts), every step
+  seeded, labels written as one h5ad column with the previous labels kept as `_prev`, every
+  run writes its own template, and large mode uses the same transform as basic (the original
+  re-normalised already-scaled sub-batch data, which no template can reproduce).

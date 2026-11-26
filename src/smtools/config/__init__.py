@@ -19,7 +19,8 @@ from pathlib import Path
 
 SCHEMA_DIR = Path(__file__).parent / "schemas"
 DEFAULT_MACHINE = Path("~/.config/smtools/machine.json").expanduser()
-PARAM_DEFAULTS = {"import": {"bin_size": 10, "chunk": 20_000_000, "tissue_mask": False}}
+PARAM_DEFAULTS = {"import": {"bin_size": 10, "chunk": 20_000_000, "tissue_mask": False},
+                  "l1_niches": {}}  # niche defaults live in smtools.niches.segment.DEFAULTS
 
 
 class ConfigError(ValueError):
