@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "smtools"
+version = "0.0.1"
+description = "Tools for working with released spatial transcriptomics gene-association models"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+authors = [{ name = "Jan Mulder" }]
+dependencies = ["numpy", "pandas", "scipy", "anndata", "h5py"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/smtools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

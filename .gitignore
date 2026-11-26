@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.DS_Store
+dist/
+build/
+.claude/settings.local.json
+# data never goes in git
+*.h5ad
+*.npy
+*.npz
+*.pkl
+*.parquet
+*.gem
+*.gem.gz
+data/

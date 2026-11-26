@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software or the released models, please cite them as below."
+title: "smtools"
+authors:
+  - family-names: Mulder
+    given-names: Jan
+    # orcid: https://orcid.org/XXXX-XXXX-XXXX-XXXX
+version: 0.0.1
+license: MIT
