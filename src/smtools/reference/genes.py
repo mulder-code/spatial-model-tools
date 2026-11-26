@@ -88,9 +88,12 @@ def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
 
     with h5py.File(path, "r" if dry_run else "r+") as f:
         v = f["var"]
-        idx = v.attrs.get("_index", "_index")
-        dec = lambda a: np.array([x.decode() if isinstance(x, bytes) else str(x) for x in a])  # noqa: E731
-        old = dec(v[idx][:])
+        field = _id_field(v)
+        if field is None:
+            n = len(v[v.attrs.get("_index", "_index")])
+            return {"path": str(path), "layout": "no_ensembl_ids", "genes": n, "ids_changed": 0,
+                    "kept_to_avoid_duplicate": 0, "duplicate_ids_after": None}
+        old = _dec(v[field][:])
         new, blocked = remap_ids(list(old), table)
         new = np.array(new, dtype=object)
         changed = int((new != old).sum())
@@ -99,17 +102,48 @@ def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
             if "geneID_original" not in v:
                 d = v.create_dataset("geneID_original", data=old.astype(object), dtype=st)
                 d.attrs["encoding-type"], d.attrs["encoding-version"] = "string-array", "0.2.0"
-                co = [x.decode() if isinstance(x, bytes) else str(x)
-                      for x in list(v.attrs.get("column-order", []))]
+                co = [_s(x) for x in list(v.attrs.get("column-order", []))]
                 v.attrs["column-order"] = np.array(co + ["geneID_original"], dtype=st)
-            attrs = dict(v[idx].attrs)
-            del v[idx]
-            d = v.create_dataset(idx, data=new, dtype=st)
+            attrs = dict(v[field].attrs)
+            del v[field]
+            d = v.create_dataset(field, data=new, dtype=st)
             for k, val in attrs.items():
                 d.attrs[k] = val
-    return {"path": str(path), "genes": int(len(old)), "ids_changed": changed,
+    layout = "ensembl_index" if field == v_index_name(path) else f"ensembl_in_var/{field}"
+    return {"path": str(path), "layout": layout, "genes": int(len(old)), "ids_changed": changed,
             "kept_to_avoid_duplicate": blocked,
+            "duplicate_ids_before": int(len(old) - len(set(old))),
             "duplicate_ids_after": int(len(new) - len(set(new)))}
+
+
+def _s(x):
+    return x.decode() if isinstance(x, bytes) else str(x)
+
+
+def _dec(a):
+    import numpy as np
+
+    return np.array([_s(x) for x in a])
+
+
+def _id_field(v):
+    """Name of the var dataset holding Ensembl ids: the index, else a geneID column, else None."""
+    import h5py
+
+    idx = v.attrs.get("_index", "_index")
+    for name in (idx, "geneID"):
+        if name in v and not isinstance(v[name], h5py.Group):
+            sample = _dec(v[name][:200])
+            if len(sample) and sum(s.startswith("ENS") for s in sample) > len(sample) / 2:
+                return name
+    return None
+
+
+def v_index_name(path):
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return f["var"].attrs.get("_index", "_index")
 
 
 def remap_ids(ids, table: pd.DataFrame):
@@ -131,8 +165,20 @@ def remap_ids(ids, table: pd.DataFrame):
     return new, blocked
 
 
+def h5ad_id_map(path) -> dict:
+    """{old id: new id} recorded in an h5ad by remap_h5ad (empty if it was never remapped)."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        v = f["var"]
+        field = _id_field(v)
+        if "geneID_original" not in v or field is None:
+            return {}
+        return {o: n for o, n in zip(_dec(v["geneID_original"][:]), _dec(v[field][:])) if o != n}
+
+
 def remap_hexbin_csv(path, table: pd.DataFrame, dry_run: bool = True,
-                     chunksize: int = 5_000_000) -> dict:
+                     chunksize: int = 5_000_000, id_map: dict | None = None) -> dict:
     """Rewrite the geneID column of a hexbin .csv(.gz) with the table's primary ids.
 
     The id set is read first and remapped with the same no-duplicate rule as remap_h5ad,
@@ -151,8 +197,12 @@ def remap_hexbin_csv(path, table: pd.DataFrame, dry_run: bool = True,
             if g not in seen:
                 seen.add(g)
                 ids.append(g)
-    new, blocked = remap_ids(ids, table)
-    mp = {o: n for o, n in zip(ids, new) if o != n}
+    if id_map is not None:   # the exact map its source h5ad got
+        mp = {o: id_map[o] for o in ids if o in id_map}
+        new, blocked = [mp.get(o, o) for o in ids], 0
+    else:
+        new, blocked = remap_ids(ids, table)
+        mp = {o: n for o, n in zip(ids, new) if o != n}
     out = {"path": str(path), "rows": n_rows, "genes": len(ids), "ids_changed": len(mp),
            "kept_to_avoid_duplicate": blocked, "duplicate_ids_after": len(new) - len(set(new))}
     if dry_run or not mp:

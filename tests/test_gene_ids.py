@@ -72,3 +72,18 @@ def test_remap_hexbin_csv(tmp_path):
     for c in orig.columns.drop("geneID"):
         assert list(out[c]) == list(orig[c]), c
     assert r["rows"] == 3 and r["duplicate_ids_after"] == 0
+
+
+def test_symbol_index_layout_and_h5ad_map(tmp_path):
+    from smtools.reference.genes import h5ad_id_map
+
+    t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99"], "geneName": ["PCP4", "PCP4"],
+                      "primary": [True, False], "rule": "hpa", "in_hpa": [True, False]})
+    a = anndata.AnnData(X=sp.csr_matrix(np.ones((2, 2))),
+                        var=pd.DataFrame({"geneID": ["ENSG99", "ENSGX"]}, index=["PCP4", "NEW1"]))
+    p = tmp_path / "old_layout.h5ad"
+    a.write_h5ad(p)
+    r = remap_h5ad(p, t, dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert r["layout"] == "ensembl_in_var/geneID" and list(b.var["geneID"]) == ["ENSG01", "ENSGX"]
+    assert list(b.var_names) == ["PCP4", "NEW1"] and h5ad_id_map(p) == {"ENSG99": "ENSG01"}
