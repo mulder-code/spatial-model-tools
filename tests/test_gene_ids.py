@@ -47,3 +47,28 @@ def test_remap_h5ad(tmp_path):
     b = anndata.read_h5ad(p)
     assert list(b.var_names) == ["ENSG01", "ENSGX"] and list(b.var["geneID_original"]) == ["ENSG99", "ENSGX"]
     assert r["duplicate_ids_after"] == 0
+
+
+def test_remap_hexbin_csv(tmp_path):
+    from smtools.reference.genes import remap_hexbin_csv
+
+    t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99", "ENSG05"], "geneName": ["PCP4", "PCP4", "GFAP"],
+                      "primary": [True, False, True], "rule": "hpa", "in_hpa": [True, False, True]})
+    rows = ("geneID,geneName,hexbin_id,hexbin_i,hexbin_j,L1_region_cluster,MIDCount,median_normalized\n"
+            "ENSG99,PCP4,1_2,1,2,3,7,0.1234567890123\n"
+            "ENSG05,GFAP,1_2,1,2,3,2,2.5\n"
+            "ENSG99,PCP4,4_4,4,4,,1,NA\n")
+    p = tmp_path / "s_hexbin_50.csv.gz"
+    import gzip
+    with gzip.open(p, "wt") as f:
+        f.write(rows)
+    assert remap_hexbin_csv(p, t)["ids_changed"] == 1        # dry run
+    r = remap_hexbin_csv(p, t, dry_run=False, chunksize=2)   # several chunks
+    out = pd.read_csv(p, dtype=str, keep_default_na=False)
+    assert list(out.geneID) == ["ENSG01", "ENSG05", "ENSG01"]
+    assert list(out.geneID_original) == ["ENSG99", "ENSG05", "ENSG99"]
+    # every other value is unchanged, as text
+    orig = pd.read_csv(pd.io.common.StringIO(rows), dtype=str, keep_default_na=False)
+    for c in orig.columns.drop("geneID"):
+        assert list(out[c]) == list(orig[c]), c
+    assert r["rows"] == 3 and r["duplicate_ids_after"] == 0

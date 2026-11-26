@@ -86,21 +86,12 @@ def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
     import h5py
     import numpy as np
 
-    s2i, i2s = symbol_to_id(table), id_to_symbol(table)
     with h5py.File(path, "r" if dry_run else "r+") as f:
         v = f["var"]
         idx = v.attrs.get("_index", "_index")
         dec = lambda a: np.array([x.decode() if isinstance(x, bytes) else str(x) for x in a])  # noqa: E731
         old = dec(v[idx][:])
-        target = [s2i.get(i2s.get(o.split(".")[0], ""), o) for o in old]
-        taken, new, blocked = set(old), [], 0
-        for o, tg in zip(old, target):
-            if tg != o and tg in taken:
-                new.append(o)
-                blocked += 1
-            else:
-                new.append(tg)
-                taken.add(tg)
+        new, blocked = remap_ids(list(old), table)
         new = np.array(new, dtype=object)
         changed = int((new != old).sum())
         if not dry_run and changed:
@@ -119,6 +110,70 @@ def remap_h5ad(path, table: pd.DataFrame, dry_run: bool = True) -> dict:
     return {"path": str(path), "genes": int(len(old)), "ids_changed": changed,
             "kept_to_avoid_duplicate": blocked,
             "duplicate_ids_after": int(len(new) - len(set(new)))}
+
+
+def remap_ids(ids, table: pd.DataFrame):
+    """(new ids, n kept to avoid a duplicate) for a list of DISTINCT existing ids.
+
+    id -> its symbol in the table -> that symbol's primary id; an id is never changed into
+    one already present (it keeps its old id instead).
+    """
+    s2i, i2s = symbol_to_id(table), id_to_symbol(table)
+    taken, new, blocked = set(ids), [], 0
+    for o in ids:
+        tg = s2i.get(i2s.get(str(o).split(".")[0], ""), o)
+        if tg != o and tg in taken:
+            new.append(o)
+            blocked += 1
+        else:
+            new.append(tg)
+            taken.add(tg)
+    return new, blocked
+
+
+def remap_hexbin_csv(path, table: pd.DataFrame, dry_run: bool = True,
+                     chunksize: int = 5_000_000) -> dict:
+    """Rewrite the geneID column of a hexbin .csv(.gz) with the table's primary ids.
+
+    The id set is read first and remapped with the same no-duplicate rule as remap_h5ad,
+    then the file is streamed to <path>.tmp and swapped in only after the row counts match.
+    A geneID_original column keeps the old id. Rows, columns and every other value are
+    unchanged.
+    """
+    comp = "gzip" if str(path).endswith(".gz") else None
+    ids = []
+    seen = set()
+    n_rows = 0
+    for ch in pd.read_csv(path, usecols=["geneID"], dtype=str, chunksize=chunksize,
+                          compression=comp):
+        n_rows += len(ch)
+        for g in ch["geneID"].unique():
+            if g not in seen:
+                seen.add(g)
+                ids.append(g)
+    new, blocked = remap_ids(ids, table)
+    mp = {o: n for o, n in zip(ids, new) if o != n}
+    out = {"path": str(path), "rows": n_rows, "genes": len(ids), "ids_changed": len(mp),
+           "kept_to_avoid_duplicate": blocked, "duplicate_ids_after": len(new) - len(set(new))}
+    if dry_run or not mp:
+        return out
+    tmp = str(path) + ".tmp"
+    written = 0
+    first = True
+    for ch in pd.read_csv(path, dtype=str, chunksize=chunksize, compression=comp,
+                          keep_default_na=False):
+        if "geneID_original" not in ch.columns:
+            ch.insert(1, "geneID_original", ch["geneID"])
+        ch["geneID"] = ch["geneID"].map(lambda g: mp.get(g, g))
+        ch.to_csv(tmp, mode="w" if first else "a", header=first, index=False, compression=
+                  {"method": "gzip", "compresslevel": 6} if comp else None)
+        first = False
+        written += len(ch)
+    if written != n_rows:
+        os.remove(tmp)
+        raise RuntimeError(f"{path}: wrote {written} rows of {n_rows}; original kept")
+    os.replace(tmp, path)
+    return out
 
 
 def _md5(p):
