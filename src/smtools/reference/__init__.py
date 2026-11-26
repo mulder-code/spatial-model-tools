@@ -45,3 +45,13 @@ def writable_dir() -> Path:
     d = search_path()[1]
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def marker_panel(name_or_path: str = "brain", species: str = "human") -> list:
+    """Genes to label in figures: a file path (one gene per line, # comments) or a shipped
+    panel name (markers_<name>_<species>.txt). Labels only; never used for analysis."""
+    p = name_or_path if os.path.exists(str(name_or_path)) else find(f"markers_{name_or_path}_{species}.txt")
+    if not p:
+        return []
+    with open(p) as f:
+        return [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]

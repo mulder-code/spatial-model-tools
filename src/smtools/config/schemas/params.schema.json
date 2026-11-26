@@ -2,12 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "smtools.params/1",
   "title": "Analysis parameters: how the analysis is DONE",
-  "description": "Changing a value here changes results. A copy is stamped beside every output.",
+  "description": "Changing a value here changes results. A copy is stamped beside every output. Sections other than those listed belong to other packages, which validate them.",
   "type": "object",
   "required": [
     "schema"
   ],
-  "additionalProperties": false,
+  "additionalProperties": {
+    "type": "object",
+    "description": "A section owned by another package (e.g. a private pipeline), validated by that package, not here."
+  },
   "properties": {
     "schema": {
       "const": "smtools.params/1"

@@ -36,3 +36,7 @@
   BGI_ICH_C4), ported from claude_spatial `C1_import.py`; fully sparse; reproduces production
   cell_h5ad exactly on 4 samples (3 protocols, 2 projects) given the gene table that project
   used. `run_import --cells`.
+- params.json may carry sections owned by other packages (validated by them).
+- Default figure-label marker panels `markers_brain_human/mouse.txt` and
+  `smtools.reference.marker_panel()`; derived from the markers used across Jan's projects.
+  Labels only; projects (repo 3) pass their own.
