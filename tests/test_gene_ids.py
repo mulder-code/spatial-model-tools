@@ -161,3 +161,95 @@ def test_add_ids_mixed_id_index(tmp_path):
     b = anndata.read_h5ad(p)
     assert r["target"] == "index" and list(b.var_names) == ["ENSG01", "ENSG05", "NOVEL"]
     assert list(b.var["geneID_original"]) == ["ENSG99", "GFAP", "NOVEL"]
+
+
+def _merge_table():
+    # PCP4: primary ENSG01, alternate ENSG99. GFAP: only ENSG05. LONE: alternate ENSG77 whose
+    # primary ENSG70 is not in the file (nothing to merge into).
+    return pd.DataFrame({"geneID": ["ENSG01", "ENSG99", "ENSG05", "ENSG70", "ENSG77"],
+                         "geneName": ["PCP4", "PCP4", "GFAP", "LONE", "LONE"],
+                         "primary": [True, False, True, True, False], "rule": "hpa",
+                         "in_hpa": [True, False, True, False, False]})
+
+
+def _merge_file(p):
+    # columns: ENSG01 PCP4 | ENSG05 GFAP | ENSG99 (PCP4 alt, mislabelled "CLVS2") | ENSG77 | ENSGNOT
+    X = sp.csr_matrix(np.array([[1, 0, 2, 0, 0],      # row with target + alt -> 3 in one entry
+                                [0, 3, 0, 0, 0],
+                                [0, 0, 4, 0, 0],      # alt alone -> moves to target column
+                                [0, 0, 0, 5, 6]], dtype=np.int64))
+    I = sp.csr_matrix(np.array([[1, 0, 1, 0, 0], [0, 1, 0, 0, 0], [0, 0, 2, 0, 0],
+                                [0, 0, 0, 1, 0]], dtype=np.int64))
+    var = pd.DataFrame({"geneName": pd.Categorical(["PCP4", "GFAP", "CLVS2", "LONE", "XYZ"]),
+                        "geneID_original": ["ENSG01", "ENSG05", "ENSG99", "ENSG77", "ENSGNOT"]},
+                       index=["ENSG01", "ENSG05", "ENSG99", "ENSG77", "ENSGNOT"])
+    obs = pd.DataFrame({"bin_x": [1, 2, 3, 4], "bin_y": [1, 1, 1, 1]}, index=list("abcd"))
+    a = anndata.AnnData(X=X, obs=obs, var=var, layers={"intron": I})
+    a.obsm["spatial"] = np.arange(8).reshape(4, 2)
+    a.uns["bin_size"] = 10
+    a.write_h5ad(p)
+    return a
+
+
+def test_merge_alternates_dry_run_writes_nothing(tmp_path):
+    from smtools.reference.genes import merge_alternates_h5ad
+
+    p = tmp_path / "s.h5ad"
+    _merge_file(p)
+    before = p.read_bytes()
+    r = merge_alternates_h5ad(p, _merge_table())
+    assert r["merged_ids"] == 1 and r["merge_map"] == {"ENSG99": "ENSG01"}
+    assert r["counts_moved"] == 6 and r["within_row_collisions"] == 1
+    assert p.read_bytes() == before
+
+
+def test_merge_alternates_h5ad(tmp_path):
+    from smtools.reference.genes import merge_alternates_h5ad
+
+    p = tmp_path / "s.h5ad"
+    a = _merge_file(p)
+    r = merge_alternates_h5ad(p, _merge_table(), dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert list(b.var_names) == ["ENSG01", "ENSG05", "ENSG77", "ENSGNOT"]   # alt column gone
+    assert list(b.var["geneName"]) == ["PCP4", "GFAP", "LONE", "XYZ"]
+    assert list(b.var["merged_from"]) == ["ENSG99", "", "", ""]
+    assert b.X.toarray().tolist() == [[3, 0, 0, 0], [0, 3, 0, 0], [4, 0, 0, 0], [0, 0, 5, 6]]
+    assert b.layers["intron"].toarray().tolist() == [[2, 0, 0, 0], [0, 1, 0, 0], [2, 0, 0, 0],
+                                                    [0, 0, 1, 0]]
+    assert b.X.sum() == a.X.sum() and b.layers["intron"].sum() == a.layers["intron"].sum()
+    assert b.obs.equals(a.obs) and (b.obsm["spatial"] == a.obsm["spatial"]).all()
+    assert b.uns["bin_size"] == 10
+    assert r["counts_moved"] == 6 and b.X.nnz == a.X.nnz - 1
+    assert merge_alternates_h5ad(p, _merge_table())["merged_ids"] == 0     # idempotent
+
+
+def test_merge_alternates_only(tmp_path):
+    from smtools.reference.genes import merge_alternates_h5ad
+
+    p = tmp_path / "s.h5ad"
+    _merge_file(p)
+    assert merge_alternates_h5ad(p, _merge_table(), only=[])["merged_ids"] == 0
+    assert merge_alternates_h5ad(p, _merge_table(), only=["ENSG99"])["merged_ids"] == 1
+
+
+def test_merge_alternates_hexbin_csv(tmp_path):
+    from smtools.reference.genes import merge_alternates_hexbin_csv
+
+    rows = ("geneID,geneID_original,geneName,hexbin_id,hexbin_i,hexbin_j,L1_region_cluster,MIDCount,median_normalized\n"
+            "ENSG01,ENSG01,PCP4,1_2,1,2,3,1,0.5\n"
+            "ENSG01,ENSG01,PCP4,4_4,4,4,3,2,1.25\n"
+            "ENSG05,ENSG05,GFAP,1_2,1,2,3,2,2.5\n"
+            "ENSG99,ENSG99,CLVS2,1_2,1,2,3,7,0.1234567890123\n"
+            "ENSG99,ENSG99,CLVS2,9_9,9,9,1,1,0.75\n")
+    p = tmp_path / "h.csv.gz"
+    pd.read_csv(__import__("io").StringIO(rows), dtype=str).to_csv(p, index=False)
+    r = merge_alternates_hexbin_csv(p, {"ENSG99": "ENSG01"}, dry_run=False, chunksize=2)
+    h = pd.read_csv(p, dtype=str, keep_default_na=False)
+    assert list(h.columns) == rows.splitlines()[0].split(",")
+    assert list(h.geneID) == ["ENSG01", "ENSG01", "ENSG01", "ENSG05"]       # order kept, alt gone
+    assert set(h.geneName[h.geneID == "ENSG01"]) == {"PCP4"}
+    m = h[h.geneID == "ENSG01"].set_index("hexbin_id")
+    assert m.loc["1_2", "MIDCount"] == "8" and abs(float(m.loc["1_2", "median_normalized"]) - 0.6234567890123) < 1e-12
+    assert m.loc["9_9", "MIDCount"] == "1" and m.loc["4_4", "median_normalized"] == "1.25"
+    assert h.loc[h.geneID == "ENSG05", "median_normalized"].item() == "2.5"   # untouched text
+    assert r["rows_before"] == 5 and r["rows_after"] == 4

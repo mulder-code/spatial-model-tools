@@ -49,6 +49,21 @@ creates a duplicate id:
 Previous ids go to `geneID_original`. An id is not changed into one the file already
 holds; those genes are reported as `kept_to_avoid_duplicate` / `fill_blocked`.
 
+Where a file holds both a gene's primary id and an alternate id of it, the counts can be
+summed into the primary id:
+
+| function | for |
+|---|---|
+| `merge_alternates_h5ad(path, table, dry_run, only=None)` | sums each alternate column into its primary id in X and every CSR layer, drops the alternate column, records it in `var/merged_from`; obs, obsm, uns and rows are unchanged; swapped in only after the totals match |
+| `merge_alternates_hexbin_csv(path, merge_map, dry_run)` | the same merge in a hexbin csv, using the map the h5ad got: rows sharing (geneID, hexbin, L1 region) are summed, both `MIDCount` and `median_normalized` being additive over genes within a hexbin |
+
+**A shared symbol does not make two ids one gene.** Ensembl gives hundreds of separate
+loci the same family label (Y_RNA, Metazoa_SRP, U6, SNORA70), and the table maps them all
+to one symbol. In the ~50k-gene human sections only 168 of 1,197 such ids overlap their
+primary id's locus. Pass the confirmed ids as `only` (same name AND overlapping coordinates
+per Ensembl); never merge by `var/geneName`, which in those sections names ~8k genes after
+another gene.
+
 ## Not yet covered
 
 - `orthogroups_odb_euarchontoglires.csv` (OrthoDB, with `odb` and `ncbi_id` columns) was
