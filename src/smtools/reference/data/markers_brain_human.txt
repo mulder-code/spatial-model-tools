@@ -1,0 +1,25 @@
+# Default brain marker panel (human) for figure labels only; never used to select or name anything.
+# Rule: genes Jan labelled (yaml annotated_geneIDs) in >= half of the 24 human projects, 2026-11-26.
+GFAP
+CNP
+VWF
+PLP1
+GAD1
+GAD2
+SLC1A3
+ALDH1L1
+SLC17A7
+RBFOX3
+P2RY12
+SNAP25
+SLC6A1
+CALB1
+PCP4
+NEFH
+CNTN3
+C3
+PDGFRA
+SPARC
+SPP1
+MBP
+CD74

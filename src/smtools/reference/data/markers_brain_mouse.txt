@@ -1,0 +1,23 @@
+# Default brain marker panel (mouse) for figure labels only; never used to select or name anything.
+# Rule: genes Jan labelled (yaml annotated_geneIDs) in ALL 5 mouse projects, 2026-11-26
+# (the human panel's 'at least half' rule picks up shared typos such as Pdfgra, Igs20 here).
+Pcp4
+Calb1
+Slc1a3
+Mbp
+Vim
+Cd74
+Gad1
+Gja1
+Aldh1l1
+Gfap
+P2ry12
+Plp1
+Nefh
+C3
+Rbfox3
+Gad2
+Slc17a7
+Cnp
+Vwf
+Snap25
