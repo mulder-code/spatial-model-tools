@@ -83,8 +83,12 @@ def test_missing_machine(tmp_path, monkeypatch):
         load_machine()
 
 
-def test_run_import(tmp_path, converted):
+def test_run_import(tmp_path, converted, monkeypatch):
     design = converted[0]
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    (ref / "genes.csv").write_text("geneID,geneName\nENSG0A,A\n")
+    monkeypatch.setenv("SMTOOLS_REFERENCE", str(ref))
     raw = tmp_path / "in" / "raw"
     raw.mkdir(parents=True)
     (raw / "s1.gem").write_text("geneID\tx\ty\tMIDCount\nA\t5\t5\t1\nB\t25\t5\t2\n")
@@ -102,6 +106,8 @@ def test_run_import(tmp_path, converted):
     out = tmp_path / "exp" / "proj" / "spatial_h5ad"
     a = anndata.read_h5ad(out / "S1_gem.h5ad")
     assert a.uns["species"] == "human" and int(a.X.sum()) == 3
+    assert dict(zip(a.var.geneName, a.var.geneID)) == {"A": "ENSG0A", "B": ""}
+    assert a.uns["gene_key"] == "geneName"
     log = [json.loads(x) for x in (out / "import_log.jsonl").read_text().splitlines()]
     assert log[0]["sample_id"] == "S1" and log[0]["params"]["bin_size"] == 10
     again = run(tmp_path / "design.json", machine_path=tmp_path / "machine.json", samples=["S1"])

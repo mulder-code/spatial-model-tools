@@ -133,3 +133,51 @@ def test_parquet_with_trailing_junk(tmp_path):
     summary = gem_to_h5ad(str(src), str(tmp_path), "pq", "macaque", chunk=1200)
     a = _compare(summary["path"], df)
     assert a.uns["gem_parquet_junk_bytes"] == "8192"
+
+
+def _two_label_gem(path, rows):
+    with open(path, "w") as f:
+        f.write("#FileFormat=GEMv0.2\ngeneID\tgeneName\tx\ty\tMIDCount\tExonCount\n")
+        for r in rows:
+            f.write("\t".join(map(str, r)) + "\n")
+
+
+TABLE = pd.DataFrame({"geneID": ["ENSG01", "ENSG99", "ENSG99"], "geneName": ["OR2T7", "C1orf112", "FIRRM"],
+                      "primary": ["True", "True", "False"]})
+
+
+def test_ensembl_id_key_trusts_the_id(tmp_path):
+    # SAW gives "OR2T7" to the real gene (ENSG01) and to an unrelated locus (ENSG50)
+    src = tmp_path / "s.gem"
+    _two_label_gem(src, [("ENSG01", "OR2T7", 10, 10, 1, 1), ("ENSG50", "OR2T7", 10, 10, 7, 7),
+                         ("ENSG50", "OR2T7", 30, 30, 5, 4), ("ENSG99", "C1orf112", 30, 30, 2, 2)])
+    s = gem_to_h5ad(str(src), str(tmp_path), "s", "human", tmp_dir=str(tmp_path / "t"), gene_table=TABLE)
+    a = anndata.read_h5ad(s["path"])
+    v = a.var
+    assert list(v.index) == ["ENSG01", "ENSG50", "ENSG99"]               # loci stay separate
+    assert list(v.geneName) == ["OR2T7", "ENSG50", "C1orf112"]           # valid SAW name kept
+    assert list(v.geneName_original) == ["OR2T7", "OR2T7", "C1orf112"]
+    assert dict(zip(v.index, np.asarray(a.X.sum(0)).ravel())) == {"ENSG01": 1, "ENSG50": 12, "ENSG99": 2}
+    assert a.uns["gene_key"] == "geneID" and a.uns["gene_name_source"] == "gene_table"
+    assert s["gene_key"] == "geneID"
+
+
+def test_ensembl_id_key_without_table_keeps_saw_names_flagged(tmp_path):
+    src = tmp_path / "s.gem"
+    _two_label_gem(src, [("ENSG01", "OR2T7", 10, 10, 1, 1), ("ENSG50", "OR2T7", 10, 10, 7, 7)])
+    a = anndata.read_h5ad(gem_to_h5ad(str(src), str(tmp_path), "s", "human",
+                                      tmp_dir=str(tmp_path / "t"))["path"])
+    assert list(a.var.geneName) == ["OR2T7", "OR2T7"] and a.uns["gene_name_source"] == "saw"
+
+
+def test_symbol_key_trusts_the_symbol(tmp_path):
+    src = tmp_path / "s.gem"
+    with open(src, "w") as f:
+        f.write("geneID\tx\ty\tMIDCount\tExonCount\n"
+                "OR2T7\t10\t10\t3\t3\nFIRRM\t10\t10\t1\t0\nNOVEL1\t20\t20\t2\t2\n")
+    a = anndata.read_h5ad(gem_to_h5ad(str(src), str(tmp_path), "s", "human",
+                                      tmp_dir=str(tmp_path / "t"), gene_table=TABLE)["path"])
+    v = a.var
+    assert list(v.index) == list(v.geneName)
+    assert dict(zip(v.geneName, v.geneID)) == {"OR2T7": "ENSG01", "FIRRM": "", "NOVEL1": ""}  # primary rows only
+    assert a.uns["gene_key"] == "geneName" and "geneName_original" not in v

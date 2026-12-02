@@ -4,10 +4,23 @@ The project h5ad has one row per unique (bin_x, bin_y, gene):
 
     X               CSR int32, MIDCount summed over the raw lines of that (bin, gene)
     layers/intron   MIDCount - ExonCount, only when the source has ExonCount
-    var/geneName    gene symbol (also the var index)
+    var             one row per gene, labelled by the rule below
     obs/bin_x,y     raster bin of the row (bin_size raw units per bin)
     obsm/spatial    raw (x, y) of the group's FIRST line, float32, shifted to min 0
     uns             condition, species, angle_degrees, bin_size, source file, shift
+
+Gene labels. The column the counts are keyed on is the one SAW counted reads under, and it
+is trusted; the other label is derived from it with the design's gene table:
+  - Ensembl ids (newer SAW: `geneID geneName ...`): the var index is the id. geneName is
+    the table's symbol for that id, else the id itself (a symbol SAW gave that is one of
+    the id's table symbols is kept), and SAW's own name goes to var/geneName_original.
+    Some SAW references give one symbol to several unrelated ids, so SAW's name is not
+    used as the gene's name.
+  - symbols only (older SAW, `geneID` holding symbols; `gene`): the index and geneName
+    are the symbol, and var/geneID is the table's primary id for it ('' if none).
+    Genes SAW's reference merged under one symbol are already summed and cannot be split.
+uns/gene_key records which ("geneID" or "geneName"); uns/gene_name_source records where
+geneName came from ("gene_table", "saw" when no table was given, or "id").
 
 Coordinates stay in raw DNB units (1 unit = 0.5 um); `bin_size` is a raster size, not
 the coordinate unit. The file is streamed and grouped with one on-disk sort, so a
@@ -45,6 +58,7 @@ GENE_COLUMNS = ("geneID", "gene", "geneName")
 X_COLUMNS = ("x", "xPos")
 Y_COLUMNS = ("y", "yPos")
 COUNT_COLUMNS = ("MIDCount", "UMICount", "umi_count")
+SAW_NAME_COLUMN = "geneName"     # read beside an Ensembl-id key column
 
 # (bin_x, bin_y, gene) is packed into one int64 so the group-by is a single sort:
 # 18 bits each for the bin coordinates and 18 for the gene id.
@@ -84,6 +98,46 @@ def read_header(src):
     raise ValueError(f"{src} has no header line")
 
 
+def holds_ensembl_ids(src, column, n=20_000) -> bool:
+    """True when most distinct values in the first rows of `column` are Ensembl ids."""
+    ch = next(_chunks(src, [column], {column: "str"}, n))
+    u = pd.unique(ch[column].astype(str))
+    return len(u) > 0 and sum(v.startswith("ENS") for v in u) > len(u) / 2
+
+
+def _primary_ids(table: pd.DataFrame) -> dict:
+    """symbol -> Ensembl id: the table's primary rows, else its first id per symbol."""
+    t = table
+    if "primary" in t.columns:
+        t = t[t["primary"].astype(str).str.lower() == "true"]
+    t = t.dropna(subset=["geneID", "geneName"]).drop_duplicates("geneName", keep="first")
+    return dict(zip(t["geneName"], t["geneID"]))
+
+
+def gene_var(keys, id_key: bool, saw_names: dict | None, gene_table: pd.DataFrame | None):
+    """(index, {column: values}, uns) for the var table, by the rules in the module doc."""
+    if id_key:
+        cur = saw_names or {}
+        if gene_table is not None:
+            from ..reference.genes import gene_name_map
+
+            m = gene_name_map(keys, gene_table, current=cur)
+            names, src = [m[k] for k in keys], "gene_table"
+        elif saw_names:
+            names, src = [cur.get(k) or k for k in keys], "saw"
+        else:
+            names, src = list(keys), "id"
+        cols = {"geneName": names}
+        if saw_names is not None:
+            cols["geneName_original"] = [cur.get(k, "") for k in keys]
+        return list(keys), cols, {"gene_key": "geneID", "gene_name_source": src}
+    cols = {"geneName": list(keys)}
+    if gene_table is not None:
+        s2i = _primary_ids(gene_table)
+        cols["geneID"] = [s2i.get(k, "") for k in keys]
+    return list(keys), cols, {"gene_key": "geneName", "gene_name_source": "saw"}
+
+
 def _chunks(src, usecols, dtypes, chunk):
     """Yield DataFrames with exactly `usecols`, whatever the source."""
     if _is_parquet(src):
@@ -106,10 +160,14 @@ def _chunks(src, usecols, dtypes, chunk):
 
 
 def gem_to_h5ad(src, out_dir, sample, species, condition="control", bin_size=10,
-                chunk=20_000_000, tmp_dir=None) -> dict:
+                chunk=20_000_000, tmp_dir=None, gene_table: pd.DataFrame | None = None) -> dict:
     """Convert one GEM / parquet section to `<out_dir>/<sample>_gem.h5ad`.
 
-    Returns a summary dict: sample, rows, genes, counts, raw_lines, bytes, path.
+    `gene_table`: geneID, geneName (+ primary) rows, e.g. reference/human_gene_ids.csv; it
+    derives the label SAW did not count under (see the module doc). Without it an id-keyed
+    file keeps SAW's names (flagged in uns/gene_name_source) and a symbol-keyed one gets
+    no ids.
+    Returns a summary dict: sample, rows, genes, counts, raw_lines, bytes, path, gene_key.
     """
     t0 = time.time()
     tmp_dir = tmp_dir or os.path.join(out_dir, f".tmp_{sample}")
@@ -119,11 +177,16 @@ def gem_to_h5ad(src, out_dir, sample, species, condition="control", bin_size=10,
     yc = _pick(Y_COLUMNS, header)
     cc = _pick(COUNT_COLUMNS, header)
     has_exon = "ExonCount" in header
-    usecols = [gc_, xc, yc, cc] + (["ExonCount"] if has_exon else [])
+    id_key = holds_ensembl_ids(src, gc_)
+    nc = SAW_NAME_COLUMN if id_key and SAW_NAME_COLUMN in header and gc_ != SAW_NAME_COLUMN else None
+    usecols = [gc_, xc, yc, cc] + (["ExonCount"] if has_exon else []) + ([nc] if nc else [])
     dtypes = {gc_: "str", xc: "int64", yc: "int64", cc: "int32",
-              **({"ExonCount": "int32"} if has_exon else {})}
-    log.info("%s: %d columns %s; gene=%s x=%s y=%s count=%s exon=%s",
-             sample, len(header), header, gc_, xc, yc, cc, has_exon)
+              **({"ExonCount": "int32"} if has_exon else {}), **({nc: "str"} if nc else {})}
+    log.info("%s: %d columns %s; gene=%s (%s) x=%s y=%s count=%s exon=%s",
+             sample, len(header), header, gc_, "Ensembl ids" if id_key else "symbols",
+             xc, yc, cc, has_exon)
+    saw_names = {} if nc else None
+    saw_multi = set()
 
     os.makedirs(tmp_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
@@ -147,6 +210,11 @@ def gem_to_h5ad(src, out_dir, sample, species, condition="control", bin_size=10,
                     genes.append(s)
                 newi[j] = i
             gi = newi[inv]
+            if nc:
+                for k, nm in ch[[gc_, nc]].drop_duplicates().itertuples(index=False):
+                    k, nm = str(k), "" if pd.isna(nm) else str(nm)
+                    if saw_names.setdefault(k, nm) != nm:
+                        saw_multi.add(k)
             xv = ch[xc].to_numpy().astype(np.int64)
             yv = ch[yc].to_numpy().astype(np.int64)
             bx = xv // bin_size
@@ -203,9 +271,12 @@ def gem_to_h5ad(src, out_dir, sample, species, condition="control", bin_size=10,
     bin_y -= int(y0) // bin_size
     log.info("%d unique (bin, gene) rows from %d lines; shift x-%.0f y-%.0f", ng, nrow, x0, y0)
 
+    if saw_multi:
+        log.warning("%d ids carry more than one SAW name; the first seen is kept", len(saw_multi))
+    index, var_cols, gene_uns = gene_var(genes, id_key, saw_names, gene_table)
     out = os.path.join(out_dir, f"{sample}_gem.h5ad")
-    _write_h5ad(out + ".part", data, gene_idx, intron, bin_x, bin_y, sx, sy, genes,
-                uns={"condition": condition, "species": species, "angle_degrees": 0.0,
+    _write_h5ad(out + ".part", data, gene_idx, intron, bin_x, bin_y, sx, sy, index, var_cols,
+                uns={**gene_uns, "condition": condition, "species": species, "angle_degrees": 0.0,
                      "bin_size": bin_size, "source_gem": os.path.basename(str(src)),
                      "raw_gem_lines": int(nrow), "coord_shift_x": float(x0),
                      "coord_shift_y": float(y0),
@@ -214,7 +285,7 @@ def gem_to_h5ad(src, out_dir, sample, species, condition="control", bin_size=10,
     shutil.rmtree(tmp_dir, ignore_errors=True)
     summary = {"sample": sample, "rows": int(ng), "genes": len(genes),
                "counts": int(data.sum()), "raw_lines": int(nrow),
-               "bytes": os.path.getsize(out), "path": out}
+               "bytes": os.path.getsize(out), "path": out, **gene_uns}
     log.info("wrote %s in %.1fs: %s", out, time.time() - t0, summary)
     return summary
 
@@ -236,9 +307,8 @@ def _enc(ds, kind):
     return ds
 
 
-def _write_h5ad(path, data, gene_idx, intron, bin_x, bin_y, sx, sy, genes, uns):
-    ng, nv = len(data), len(genes)
-    gn = np.array(genes, dtype=object)
+def _write_h5ad(path, data, gene_idx, intron, bin_x, bin_y, sx, sy, index, var_cols, uns):
+    ng, nv = len(data), len(index)
     st = h5py.special_dtype(vlen=str)
     with h5py.File(path, "w") as h:
         h.attrs["encoding-type"] = "anndata"
@@ -264,9 +334,10 @@ def _write_h5ad(path, data, gene_idx, intron, bin_x, bin_y, sx, sy, genes, uns):
         v = h.create_group("var")
         v.attrs.update({"encoding-type": "dataframe", "encoding-version": "0.2.0",
                         "_index": "_index",
-                        "column-order": np.array(["geneName"], dtype=object)})
-        _enc(v.create_dataset("_index", data=gn, dtype=st), "string-array")
-        _enc(v.create_dataset("geneName", data=gn, dtype=st), "string-array")
+                        "column-order": np.array(list(var_cols), dtype=object)})
+        _enc(v.create_dataset("_index", data=np.array(index, dtype=object), dtype=st), "string-array")
+        for name, vals in var_cols.items():
+            _enc(v.create_dataset(name, data=np.array(vals, dtype=object), dtype=st), "string-array")
         om = h.create_group("obsm")
         om.attrs["encoding-type"] = "dict"
         om.attrs["encoding-version"] = "0.1.0"
@@ -296,10 +367,12 @@ def main(argv=None):
     p.add_argument("--bin-size", type=int, default=10)
     p.add_argument("--chunk", type=int, default=20_000_000)
     p.add_argument("--tmp", default=None)
+    p.add_argument("--gene-table", default=None, help="geneID,geneName[,primary] csv")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    gt = pd.read_csv(a.gene_table, dtype=str) if a.gene_table else None
     print(json.dumps(gem_to_h5ad(a.src, a.out, a.sample, a.species, a.condition,
-                                 a.bin_size, a.chunk, a.tmp)))
+                                 a.bin_size, a.chunk, a.tmp, gene_table=gt)))
 
 
 if __name__ == "__main__":

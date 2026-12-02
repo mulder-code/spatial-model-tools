@@ -118,6 +118,29 @@ def _gene_table(design):
     return load_gene_table(path)
 
 
+def _gene_table_rows(design):
+    """Every row of the design's gene table (geneID, geneName[, primary]), or None.
+
+    Spatial import needs both directions (id -> symbol and symbol -> primary id), so it
+    gets the whole table rather than load_gene_table's one-id-per-symbol view.
+    """
+    import pandas as pd
+
+    from ..reference import find
+
+    name = design.get("references", {}).get("gene_ids")
+    if not name:
+        return None
+    path = find(name)
+    if path is None:
+        raise FileNotFoundError(f"gene table {name!r} (design references.gene_ids) not found")
+    t = pd.read_csv(path, dtype=str)
+    if not {"geneID", "geneName"} <= set(t.columns):
+        raise ValueError(f"{path}: gene table needs columns geneID, geneName")
+    t["geneID"] = t["geneID"].str.split(".").str[0]
+    return t
+
+
 def run_cells(design_path, machine_path=None, samples=None, overwrite=False, dry_run=False):
     from .cells import import_cell_sample
 
@@ -158,6 +181,7 @@ def run(design_path, params_path=None, machine_path=None, samples=None,
     if dry_run:
         return rows
     p = params["import"]
+    gt = _gene_table_rows(design)
     by_id = {s["sample_id"]: s for s in design["spatial_samples"]}
     for r in rows:
         if r["action"] != "import":
@@ -166,7 +190,8 @@ def run(design_path, params_path=None, machine_path=None, samples=None,
         out_dir = os.path.dirname(r["out"])
         tmp = os.path.join(machine.get("scratch") or out_dir, f".tmp_{r['sample_id']}")
         summary = gem_to_h5ad(r["src"], out_dir, r["sample_id"], sample_species(design, s),
-                              s.get("condition", "control"), p["bin_size"], p["chunk"], tmp)
+                              s.get("condition", "control"), p["bin_size"], p["chunk"], tmp,
+                              gene_table=gt)
         if p.get("tissue_mask") and r["src"].endswith(".parquet"):
             from .tissue_mask import cell_mask_from_parquet, write_in_tissue
 
@@ -176,7 +201,7 @@ def run(design_path, params_path=None, machine_path=None, samples=None,
         entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"),
                  "sample_id": r["sample_id"], "source": r["src"],
                  "design": os.path.abspath(design_path), "params": params["import"],
-                 "summary": summary}
+                 "gene_table": design.get("references", {}).get("gene_ids"), "summary": summary}
         with open(os.path.join(out_dir, "import_log.jsonl"), "a") as f:
             f.write(json.dumps(entry) + "\n")
     return rows
