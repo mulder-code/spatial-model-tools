@@ -253,3 +253,60 @@ def test_merge_alternates_hexbin_csv(tmp_path):
     assert m.loc["9_9", "MIDCount"] == "1" and m.loc["4_4", "median_normalized"] == "1.25"
     assert h.loc[h.geneID == "ENSG05", "median_normalized"].item() == "2.5"   # untouched text
     assert r["rows_before"] == 5 and r["rows_after"] == 4
+
+
+def test_gene_name_map():
+    from smtools.reference.genes import gene_name_map
+
+    t = pd.DataFrame({"geneID": ["ENSG01", "ENSG99"], "geneName": ["OR2T7", "PCP4"],
+                      "primary": [True, True], "rule": "hpa", "in_hpa": [True, True]})
+    m = gene_name_map(["ENSG01", "ENSG50", "ENSG60"], t, {"ENSG50": "SEPTIN14P"})
+    assert m == {"ENSG01": "OR2T7", "ENSG50": "SEPTIN14P", "ENSG60": "ENSG60"}
+    t2 = pd.concat([t, pd.DataFrame({"geneID": ["ENSG99"], "geneName": ["PCP4B"], "primary": [True],
+                                     "rule": "ensembl", "in_hpa": [True]})])
+    m = gene_name_map(["ENSG99", "ENSG01"], t2, current={"ENSG99": "PCP4B", "ENSG01": "PCP4B"})
+    assert m == {"ENSG99": "PCP4B", "ENSG01": "OR2T7"}       # a valid current name stays
+
+
+def test_rename_genes_h5ad(tmp_path):
+    from smtools.reference.genes import rename_genes_h5ad
+
+    a = anndata.AnnData(X=sp.csr_matrix(np.arange(6.0).reshape(2, 3)),
+                        var=pd.DataFrame({"geneName": ["OR2T7", "OR2T7", "PCP4"]},
+                                         index=["ENSG01", "ENSG50", "ENSG99"]))
+    p = tmp_path / "s.h5ad"
+    a.write_h5ad(p)
+    m = {"ENSG01": "OR2T7", "ENSG50": "ENSG50", "ENSG99": "PCP4"}
+    r = rename_genes_h5ad(p, m)
+    assert r["renamed"] == 1 and r["duplicate_names_before"] == 1 and r["duplicate_names_after"] == 0
+    assert list(anndata.read_h5ad(p).var["geneName"]) == ["OR2T7", "OR2T7", "PCP4"]   # dry run
+    rename_genes_h5ad(p, m, dry_run=False)
+    b = anndata.read_h5ad(p)
+    assert list(b.var["geneName"]) == ["OR2T7", "ENSG50", "PCP4"]
+    assert list(b.var["geneName_original"]) == ["OR2T7", "OR2T7", "PCP4"]
+    assert (b.X.toarray() == a.X.toarray()).all() and list(b.var_names) == list(a.var_names)
+    rename_genes_h5ad(p, {"ENSG50": "X1"}, dry_run=False)                  # original kept
+    assert list(anndata.read_h5ad(p).var["geneName_original"]) == ["OR2T7", "OR2T7", "PCP4"]
+
+
+def test_rename_genes_hexbin_csv(tmp_path):
+    import gzip
+
+    from smtools.reference.genes import rename_genes_hexbin_csv
+
+    rows = ("geneID,geneID_original,geneName,hexbin_id,L1_region_cluster,MIDCount,median_normalized\n"
+            "ENSG50,ENSG50,OR2T7,1_2,3,7,0.1234567890123\n"
+            "ENSG01,ENSG01,OR2T7,1_2,3,2,2.5\n"
+            "ENSG50,ENSG50,OR2T7,4_4,,1,NA\n")
+    p = tmp_path / "h.csv.gz"
+    with gzip.open(p, "wt") as f:
+        f.write(rows)
+    m = {"ENSG01": "OR2T7", "ENSG50": "ENSG50"}
+    assert rename_genes_hexbin_csv(p, m)["renamed"] == 1
+    assert gzip.open(p, "rt").read() == rows                                  # dry run
+    rename_genes_hexbin_csv(p, m, dry_run=False, chunksize=2)
+    out = gzip.open(p, "rt").read().splitlines()
+    assert out[0] == "geneID,geneID_original,geneName,geneName_original,hexbin_id,L1_region_cluster,MIDCount,median_normalized"
+    assert out[1] == "ENSG50,ENSG50,ENSG50,OR2T7,1_2,3,7,0.1234567890123"
+    assert out[2] == "ENSG01,ENSG01,OR2T7,OR2T7,1_2,3,2,2.5"
+    assert out[3] == "ENSG50,ENSG50,ENSG50,OR2T7,4_4,,1,NA"

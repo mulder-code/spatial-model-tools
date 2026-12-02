@@ -577,6 +577,101 @@ def merge_alternates_hexbin_csv(path, merge_map: dict, dry_run: bool = True,
     return res
 
 
+def gene_name_map(ids, table: pd.DataFrame, ensembl_symbols: dict | None = None,
+                  current: dict | None = None) -> dict:
+    """{id: name} for a list of Ensembl ids, naming each gene after its own id.
+
+    For files whose geneName column is untrustworthy (SAW references that give one symbol to
+    several unrelated ids, see docs): the table's symbol for the id, else the symbol Ensembl
+    gives it (`ensembl_symbols`, looked up by the caller), else the id itself. Where the
+    table lists several symbols for one id (an HPA name and a newer Ensembl one), a
+    `current` name ({id: name}) that is one of them is kept.
+    """
+    i2s = id_to_symbol(table)
+    names = table.dropna(subset=["geneName"]).groupby("geneID")["geneName"].agg(set).to_dict()
+    ens = ensembl_symbols or {}
+    cur = current or {}
+    out = {}
+    for i in ids:
+        if cur.get(i) in names.get(i, ()):
+            out[i] = cur[i]
+            continue
+        s = i2s.get(i)
+        if s is None or (isinstance(s, float) and s != s) or s == "":
+            s = ens.get(i) or i
+        out[i] = s
+    return out
+
+
+def rename_genes_h5ad(path, name_of: dict, dry_run: bool = True) -> dict:
+    """Rewrite var/geneName from the var index ids with `name_of`, in place (via h5py).
+
+    Ids missing from `name_of` keep their name. The first rename stores the previous names in
+    var/geneName_original; a later one leaves that column alone, so it always holds the
+    names the file was imported with. X, layers, obs and the ids are not touched.
+    """
+    import h5py
+
+    with h5py.File(path, "r" if dry_run else "r+") as f:
+        v = f["var"]
+        idx = _s(v.attrs.get("_index", "_index"))
+        ids = _read_col(v[idx])
+        old = _read_col(v["geneName"])
+        new = [name_of.get(i, o) for i, o in zip(ids, old)]
+        changed = sum(a != b for a, b in zip(old, new))
+        out = {"path": str(path), "genes": len(ids), "renamed": changed,
+               "duplicate_names_before": len(old) - len(set(old)),
+               "duplicate_names_after": len(new) - len(set(new))}
+        if dry_run or not changed:
+            return out
+        write_elem = _write_elem()
+        if "geneName_original" not in v:
+            write_elem(v, "geneName_original", pd.Categorical(old))
+            _add_to_column_order(v, "geneName_original")
+        del v["geneName"]
+        write_elem(v, "geneName", pd.Categorical(new))
+    return out
+
+
+def rename_genes_hexbin_csv(path, name_of: dict, dry_run: bool = True,
+                            chunksize: int = 5_000_000) -> dict:
+    """Rewrite the geneName column of a hexbin .csv(.gz) from its geneID column.
+
+    Same rule as rename_genes_h5ad; a geneName_original column (added after geneName on the
+    first rename) keeps the previous names. Streamed to <path>.tmp and swapped in only after
+    the row count and the MIDCount total match. Every other value is copied as text.
+    """
+    comp = "gzip" if str(path).endswith(".gz") else None
+    n_rows, mid, pairs = 0, 0.0, set()
+    for ch in pd.read_csv(path, usecols=["geneID", "geneName", "MIDCount"], dtype=str,
+                          chunksize=chunksize, compression=comp, keep_default_na=False):
+        n_rows += len(ch)
+        mid += pd.to_numeric(ch["MIDCount"], errors="coerce").sum()
+        pairs.update(zip(ch["geneID"], ch["geneName"]))
+    renamed = {(i, o) for i, o in pairs if name_of.get(i, o) != o}
+    out = {"path": str(path), "rows": n_rows, "genes": len({i for i, _ in pairs}),
+           "renamed": len({i for i, _ in renamed}), "MIDCount": mid}
+    if dry_run or not renamed:
+        return out
+    tmp = str(path) + ".tmp"
+    first, written, mid2 = True, 0, 0.0
+    for ch in pd.read_csv(path, dtype=str, chunksize=chunksize, compression=comp,
+                          keep_default_na=False):
+        if "geneName_original" not in ch.columns:
+            ch.insert(ch.columns.get_loc("geneName") + 1, "geneName_original", ch["geneName"])
+        ch["geneName"] = [name_of.get(i, o) for i, o in zip(ch["geneID"], ch["geneName"])]
+        mid2 += pd.to_numeric(ch["MIDCount"], errors="coerce").sum()
+        ch.to_csv(tmp, mode="w" if first else "a", header=first, index=False, compression=
+                  {"method": "gzip", "compresslevel": 6} if comp else None)
+        first = False
+        written += len(ch)
+    if written != n_rows or abs(mid2 - mid) >= 0.5:
+        os.remove(tmp)
+        raise RuntimeError(f"{path}: rows {written}/{n_rows} or MIDCount changed; original kept")
+    os.replace(tmp, path)
+    return out
+
+
 def _md5(p):
     return hashlib.md5(open(p, "rb").read()).hexdigest()
 
