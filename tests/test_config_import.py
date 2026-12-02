@@ -110,6 +110,10 @@ def test_run_import(tmp_path, converted, monkeypatch):
     assert a.uns["gene_key"] == "geneName"
     log = [json.loads(x) for x in (out / "import_log.jsonl").read_text().splitlines()]
     assert log[0]["sample_id"] == "S1" and log[0]["params"]["bin_size"] == 10
+    monkeypatch.setenv("SMTOOLS_REFERENCE", str(tmp_path / "empty"))   # table missing: still imports
+    (out / "S1_gem.h5ad").rename(out / "S1_old.h5ad")
+    assert run(tmp_path / "design.json", machine_path=tmp_path / "machine.json", samples=["S1"])[0]["action"] == "imported"
+    assert "geneID" not in anndata.read_h5ad(out / "S1_gem.h5ad").var
     again = run(tmp_path / "design.json", machine_path=tmp_path / "machine.json", samples=["S1"])
     assert again[0]["action"] == "skip"
     assert load_design(tmp_path / "design.json")["project"] == "proj"

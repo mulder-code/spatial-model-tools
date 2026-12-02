@@ -122,7 +122,8 @@ def _gene_table_rows(design):
     """Every row of the design's gene table (geneID, geneName[, primary]), or None.
 
     Spatial import needs both directions (id -> symbol and symbol -> primary id), so it
-    gets the whole table rather than load_gene_table's one-id-per-symbol view.
+    gets the whole table rather than load_gene_table's one-id-per-symbol view. A table that
+    cannot be found gives None with a warning (uns/gene_name_source then says "saw").
     """
     import pandas as pd
 
@@ -132,8 +133,10 @@ def _gene_table_rows(design):
     if not name:
         return None
     path = find(name)
-    if path is None:
-        raise FileNotFoundError(f"gene table {name!r} (design references.gene_ids) not found")
+    if path is None:   # spatial import worked without a table before; keep it working
+        log.warning("gene table %r (design references.gene_ids) not found: importing without "
+                    "it, so id-keyed GEMs keep SAW's names and symbol-keyed ones get no ids", name)
+        return None
     t = pd.read_csv(path, dtype=str)
     if not {"geneID", "geneName"} <= set(t.columns):
         raise ValueError(f"{path}: gene table needs columns geneID, geneName")
@@ -201,7 +204,8 @@ def run(design_path, params_path=None, machine_path=None, samples=None,
         entry = {"when": datetime.datetime.now().isoformat(timespec="seconds"),
                  "sample_id": r["sample_id"], "source": r["src"],
                  "design": os.path.abspath(design_path), "params": params["import"],
-                 "gene_table": design.get("references", {}).get("gene_ids"), "summary": summary}
+                 "gene_table": design.get("references", {}).get("gene_ids") if gt is not None else None,
+                 "summary": summary}
         with open(os.path.join(out_dir, "import_log.jsonl"), "a") as f:
             f.write(json.dumps(entry) + "\n")
     return rows
