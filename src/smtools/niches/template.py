@@ -9,7 +9,7 @@ The transform that turns lane-bin counts into the PCA embedding L1 clusters in i
     std       per-gene std used by scale(zero_center=False); no mean is subtracted there
     cmean     column means of the SCALED matrix: the centring sc.tl.pca applies but does
               not save. It is recomputed exactly; dropping it gives an error larger than
-              the signal (rms 2.98 vs signal 2.30, measured on cerebellum_pons)
+              the signal (rms 2.98 vs signal 2.30, measured on a human brain set)
     PCs       loadings, genes x n_comps
 
 target_sum is passed explicitly (= target_counts), so the transform is fully defined by

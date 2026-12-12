@@ -8,7 +8,7 @@
          Leiden on a 1/downsample subsample, kNN to every lane bin      mode "large"
       -> consensus of the four lane votes per raster bin -> obs/L1_region_cluster
 
-Mode "large" is for many sections (it was built for the 55-section mouse stroke set). HVGs
+Mode "large" is for many sections (it was built against a 55-section set). HVGs
 are chosen per sub-batch (sections split round-robin by condition, x orientation) and
 intersected, and the graph steps run on a subsample. Its transform is the same as
 "basic", so every run, either mode, can be frozen into a template.

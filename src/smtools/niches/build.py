@@ -111,7 +111,7 @@ def template_from_reference(reference_h5ad: str, out: str, labels_from: dict | N
 
     labels_from {sample: (gem h5ad, bins csv)} takes the niche labels from the sections
     (majority per lane bin) instead of the matrix's own obs/leiden, which is not always
-    the run that labelled the sections (on cerebellum_pons the two agree at ARI 0.31).
+    the run that labelled the sections (measured on one human brain set: ARI 0.31).
     """
     from .lanes import _strings
 
