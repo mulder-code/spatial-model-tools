@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 TOP = {"title", "text", "footer", "start_gene", "gene1", "min_expected", "datasets"}
-SET = {"name", "text", "count_label", "genes", "gene_column", "count_column", "z_from",
+SET = {"name", "text", "count_label", "genes", "gene_column", "count_column", "z_from", "z_avoided_from",
        "O", "E", "Z", "P"}
 TABLES = ("O", "E", "Z", "P")
 MISSING = 32767          # int16 code of 'not measured or not testable'
@@ -35,6 +35,9 @@ def load_config(path):
         name = d.get("name", "?")
         if set(d) - SET:
             raise ValueError(f"dataset {name}: unknown settings {sorted(set(d) - SET)}")
+        for k in ("z_from", "z_avoided_from"):
+            if not d.get(k, 1) > 0:
+                raise ValueError(f"dataset {name}: {k} must be above 0 (for avoided partners it is the size of a negative z)")
         need = {"name", "genes", "O", "E", "Z"} - set(d)
         if need:
             raise ValueError(f"dataset {name}: missing settings {sorted(need)}")
@@ -173,7 +176,7 @@ def build_page(config, out, threads=4):
         n = np.zeros(len(genes))
         n[s.at] = s.n
         meta["sets"].append({"name": s.d["name"], "text": s.d.get("text", ""), "count": s.d.get("count_label", "Detections"),
-                             "z": s.d.get("z_from", 4),
+                             "z": s.d.get("z_from", 4), "zn": s.d.get("z_avoided_from", s.d.get("z_from", 4)),
                              "n": [int(x) if x == int(x) else round(float(x), 3) for x in n],
                              "tables": [k for k in TABLES if k in s.M]})
     text = "META(" + json.dumps(meta, separators=(",", ":"), allow_nan=False) + ")"

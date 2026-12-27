@@ -77,6 +77,7 @@ def test_one_dataset_with_p_and_a_gene_list(example):
 @pytest.mark.parametrize("change, message", [
     (lambda c: c.update(colour="red"), "unknown settings"),
     (lambda c: c["datasets"][0].pop("Z"), "missing settings"),
+    (lambda c: c["datasets"][0].update(z_avoided_from=-4), "above 0"),
     (lambda c: c.update(gene1=["Nope"]), "none of the datasets"),
     (lambda c: c["datasets"][0].update(genes="b_short.csv"), "lists 5 genes"),
 ])

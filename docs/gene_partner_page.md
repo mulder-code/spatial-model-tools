@@ -2,7 +2,7 @@
 
 `smtools.partners` turns finished gene × gene tables into an interactive HTML page: one gene
 fixed, every partner a dot, against the random band of that gene. The page shows one dataset,
-or two side by side with the same partner marked in both.
+or two, with the same partner marked in both and a plot with one dataset on each axis.
 
 It only reads tables. Making them is not part of this package.
 
@@ -61,9 +61,10 @@ Paths are relative to the settings file. Unknown settings are refused.
 | `datasets[].P` | | file |
 | `datasets[].gene_column`, `count_column` | `gene`, `count` | columns of the gene csv |
 | `datasets[].count_label` | Detections | what the counts are called on the page |
-| `datasets[].z_from` | 4 | starting value of the z from which dots are coloured; the reader can change it |
+| `datasets[].z_from` | 4 | starting value of the z from which a partner counts as enriched; the reader can change it |
+| `datasets[].z_avoided_from` | `z_from` | the same for avoided partners, as a positive number: 4 means z at most −4 |
 
-`min_expected` and `z_from` only decide what is drawn and coloured. The files hold every partner.
+`min_expected` and the z cutoffs only decide what is drawn and coloured. The files hold every partner.
 
 ## On the page
 
@@ -73,7 +74,30 @@ Paths are relative to the settings file. Unknown settings are refused.
   of similar count. They are a guide for the eye. Colours and the table use each pair's own z.
 - The histogram shows z of all partners drawn, with a standard normal curve.
 - Click a dot or type a partner to mark it in every dataset; "Make partner gene 1" swaps the two.
+- With two datasets, a further plot has the first dataset on the horizontal axis and the second on
+  the vertical axis, as z or as O / E. Dashed lines are the cutoffs. Partners that reach the
+  minimum expected in both fall into groups: enriched in both or in only one, avoided in both or in
+  only one, opposite, and no signal. Clicking a group lists only its partners in the table.
 - The table lists up to 100 enriched or avoided partners, sortable by any column.
+
+## Updating a page made earlier
+
+The data files have not changed since the first version, so a page can be updated without
+building it again. After getting the new version of this repository, copy the page over the old
+one and reload it in the browser:
+
+```bash
+cp src/smtools/partners/page.html PAGE_FOLDER/index.html
+```
+
+**Do not do this with a page whose `index.html` was changed by hand**, because the copy replaces
+those changes. Add the new parts to that page instead: `git log -p src/smtools/partners/page.html`
+shows them. The plot of one dataset against the other is the block `id="both"`, the functions
+`cut`, `cls`, `groups`, `joint` and `both`, and the lines that call them in `table`, `draw`, `show`,
+`section` and the start of the page.
+
+Running `build` with the same settings gives the same result, and is needed when the tables or
+the settings changed.
 
 ## Size
 

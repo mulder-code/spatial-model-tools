@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eceef2);--mut:light-dark(#5a606b,#a3aab6);--line:light-dark(#d5d8de,#333a45);--pos:light-dark(#c1121f,#ff6b6f);--neg:light-dark(#0b4f8a,#6db3f2);--dot:light-dark(#a9aeb8,#5b6370);--band:light-dark(#e1e4ea,#262d3a)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eceef2);--mut:light-dark(#5a606b,#a3aab6);--line:light-dark(#d5d8de,#333a45);--pos:light-dark(#c1121f,#ff6b6f);--neg:light-dark(#0b4f8a,#6db3f2);--dot:light-dark(#a9aeb8,#5b6370);--band:light-dark(#e1e4ea,#262d3a);--one:light-dark(#d9780a,#f5a742);--two:light-dark(#0a8f86,#45cfc4);--opp:light-dark(#8a2bb0,#d08bf0)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Literata,Georgia,serif;overflow-x:clip}
@@ -22,6 +22,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin:0 0 16px;font
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{padding:5px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}td:first-child{font-style:italic}.gh th{text-align:left;font-weight:600}
 th button{all:unset;cursor:pointer;color:var(--mut)}th button:focus-visible{outline:2px solid var(--neg)}
+.own input{width:120px}.grp{display:grid;gap:4px}.grp button{display:grid;grid-template-columns:14px 1fr auto;gap:10px;align-items:center;text-align:left;width:100%;height:auto;min-height:44px}.grp button[aria-pressed=true]{background:var(--band);border-color:var(--ink)}.grp i{width:12px;height:12px;border-radius:50%}
 </style></head><body><main>
 <h1 id="h1"></h1><p id="intro"></p>
 <p class="m">The chosen gene is fixed and every dot is one partner. The line is the expected value for a partner with that many counts; the grey band is the random range around it (dark 2 SD, light 3 SD).</p>
@@ -33,12 +34,14 @@ th button{all:unset;cursor:pointer;color:var(--mut)}th button:focus-visible{outl
 <button id="swap" type="button">Make partner gene 1</button></div>
 <p id="msg" class="m" role="status"></p>
 <div id="sets"></div>
+<div class="g" id="both" hidden><section><h2 id="bh"></h2><p class="m" id="bt"></p><div class="own"><label>Axes<select id="ax"><option value="z">z</option><option value="f">Observed over random</option></select></label></div><canvas class="sc" id="scC" role="img" aria-label="Every partner, one dataset on each axis; the values are in the table below"></canvas><div class="tip" id="tipC"></div></section>
+<section><h3>Groups</h3><div class="grp" id="grp"></div><p class="m" id="few" style="margin-top:10px"></p><p class="m">Click a group to list only its partners in the table; click it again for all.</p></section></div>
 <h2 style="margin-top:26px">Partners</h2><p class="m"><span id="cnt"></span> Compare enrichment, not z, between datasets: z grows with depth. Click a heading to sort.</p>
 <div class="scroll"><table id="t"><thead></thead><tbody></tbody></table></div>
 <p class="m" id="foot" style="margin-top:16px"></p>
 </main><script>
 {const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
-let M,S=[],cur=null,sel=null,want='',sort=[0,'z',-1];const inbox={};
+let M,S=[],cur=null,sel=null,want='',sort=[0,'z',-1],GR=[],grp=null,ptsC=[];const inbox={};
 window.META=m=>M=m;window.REC=(i,r)=>inbox[i]=r;
 // data files are scripts, because a browser does not let a page opened from a folder fetch files
 const script=f=>new Promise((ok,no)=>{const e=el('script',{src:'data/'+f});e.onload=()=>{e.remove();ok()};e.onerror=()=>{e.remove();no(Error('data/'+f+' is missing or not downloaded yet'))};document.head.append(e)});
@@ -53,8 +56,9 @@ async function load(g){const id=M.genes.indexOf(g);want=g;say('Loading '+g+'…'
  for(let s=0;s<M.sets.length;s++){const q=rec[s],m=M.sets[s],rows=new Map;if(q){const a=await unpack(q.d),T=m.tables,ix=Object.fromEntries(T.map((k,i)=>[k,i*K]));
   for(let i=0;i<K;i++){if(a[ix.Z+i]===32767)continue;const d={g:M.genes[i],n:m.n[i]};for(const k of T)d[k]=dec[k](a[ix[k]+i]);d.f=d.O/d.E;d.z=d.Z;rows.set(d.g,d)}}
   R.push({rows,band:q?q.band:[],has:!!q})}
- if(want!==g)return;cur=g;R.forEach((r,s)=>Object.assign(S[s],r));$('gene').value=g;say('');if(sel===g)sel=null;draw();S.forEach(s=>s.tip.textContent='Point at a dot, or type a partner.');if(sel)show(sel)}
-const cls=(s,d)=>{return Math.abs(d.z)<+s.thr.value?0:Math.sign(d.z)};
+ if(want!==g)return;cur=g;R.forEach((r,s)=>Object.assign(S[s],r));$('gene').value=g;say('');if(sel===g)sel=null;draw();S.forEach(s=>s.tip.textContent='Point at a dot, or type a partner.');$('tipC').textContent='Point at a dot, or click it to mark the partner in every plot.';if(sel)show(sel)}
+// the two cutoffs of a dataset: enriched from +up, avoided from -down
+const cut=(s,k)=>{const v=parseFloat(s[k].value);return v>0?v:s.m[k==='up'?'z':'zn']??s.m.z},cls=(s,d)=>d.z>=cut(s,'up')?1:d.z<=-cut(s,'down')?-1:0;
 const shown=s=>[...s.rows.values()].filter(d=>d.E>=+$('mine').value);
 // expected and SD at n counts, on a log scale between the stored points of the line
 function curve(b,n){let i=0;while(i<b.length-2&&b[i+1][0]<n)i++;const p=b[i],q=b[Math.min(i+1,b.length-1)],t=q[0]>p[0]?Math.log(n/p[0])/Math.log(q[0]/p[0]):0;return[1,2].map(k=>p[k]*(q[k]/p[k])**t)}
@@ -79,29 +83,55 @@ function scatter(s,F){const[x,w,h]=setup(s.sc),L=58,B=44,T=14,Q=12,fold=$('view'
  x.textAlign='right';for(let v=Math.ceil(y0);v<=y1;v++)x.fillText(fold?v<0?'1/'+2**-v+'×':2**v+'×':en(10**v),L-7,Y(v)+4);
  x.save();x.translate(13,h/2-10);x.rotate(-Math.PI/2);x.textAlign='center';x.fillText(fold?'Observed over random':'Observed association',0,0);x.restore()}
 function hist(s,F){const[x,w,h]=setup(s.hi),b=28;let far=0;const zs=F.map(d=>Math.abs(d.z)).sort((a,b)=>a-b);far=zs[Math.floor(zs.length*.98)]||0;const hi=Math.max(10,Math.min(200,Math.ceil(far/10)*10)),lo=-hi,st=hi/20,H=Array(40).fill(0);
- F.forEach(d=>H[Math.min(39,Math.max(0,Math.floor((d.z-lo)/st)))]++);const mx=Math.sqrt(Math.max(1,...H,F.length*.4*st)),X=v=>8+(w-16)*(v-lo)/(hi-lo),Y=v=>h-b-(h-b-18)*Math.sqrt(v)/mx,T=+s.thr.value;
- H.forEach((v,i)=>{const z=lo+i*st;x.fillStyle=col(z>=T?'--pos':z+st<=-T?'--neg':'--dot');x.fillRect(X(z)+.5,Y(v),Math.max(1,X(st)-X(0)-1),h-b-Y(v))});
+ F.forEach(d=>H[Math.min(39,Math.max(0,Math.floor((d.z-lo)/st)))]++);const mx=Math.sqrt(Math.max(1,...H,F.length*.4*st)),X=v=>8+(w-16)*(v-lo)/(hi-lo),Y=v=>h-b-(h-b-18)*Math.sqrt(v)/mx,T=cut(s,'up'),D=cut(s,'down');
+ H.forEach((v,i)=>{const z=lo+i*st;x.fillStyle=col(z>=T?'--pos':z+st<=-D?'--neg':'--dot');x.fillRect(X(z)+.5,Y(v),Math.max(1,X(st)-X(0)-1),h-b-Y(v))});
  x.strokeStyle=col('--ink');x.lineWidth=1.5;x.beginPath();for(let i=0;i<=100;i++){const z=-5+i/10;x[i?'lineTo':'moveTo'](X(z),Y(F.length*st*Math.exp(-z*z/2)/2.5066))}x.stroke();
  x.fillStyle=col('--mut');x.textAlign='center';for(const v of[lo,lo/2,0,hi/2,hi])x.fillText((v===lo?'≤':v===hi?'≥':'')+v,Math.min(w-16,Math.max(16,X(v))),h-b+16);x.textAlign='left';x.fillText('square-root height',8,12)}
 function facts(s,F){const i=M.genes.indexOf(cur),k=[['Gene 1',cur],['Its '+s.m.count.toLowerCase(),s.has?en(s.m.n[i]):'not measured'],['Partners shown',en(F.length)],['Enriched',en(F.filter(d=>cls(s,d)>0).length),'p'],['Avoided',en(F.filter(d=>cls(s,d)<0).length),'n']];s.kf.replaceChildren(...k.flatMap(([a,b,c])=>[el('dt',{textContent:a}),el('dd',{textContent:b,className:c||''})]))}
 const cols=s=>[['n',s.m.count,d=>en(d.n)],['O','Observed',d=>fm(d.O)],['E','Expected',d=>fm(d.E)],['f','Enrichment',d=>fx(d.f)],['z','z',d=>d.z.toFixed(1)],...(s.m.tables.includes('P')?[['P','p',d=>pv(d.P)]]:[])];
-function table(Fs){const me=+$('mine').value,keep=new Set;Fs.forEach((F,s)=>F.forEach(d=>{if(cls(S[s],d))keep.add(d.g)}));const all=keep.size;if(sel&&S.some(s=>s.rows.has(sel)))keep.add(sel);
+function table(Fs,J){const me=+$('mine').value,keep=new Set;if(grp)J.forEach(q=>{if(q.k===grp)keep.add(q.g)});else Fs.forEach((F,s)=>F.forEach(d=>{if(cls(S[s],d))keep.add(d.g)}));const all=keep.size;if(sel&&S.some(s=>s.rows.has(sel)))keep.add(sel);
  const[si,k,dir]=sort,val=g=>{const d=S[si].rows.get(g);return d&&d.E>=me?d[k]:null},L=[...keep].sort((a,b)=>{if(a===sel||b===sel)return a===sel?-1:1;if(k==='g')return dir*a.localeCompare(b);const p=val(a),q=val(b);return p==null||q==null?(p==null)-(q==null):dir*(p-q)});
- $('cnt').textContent=`${en(Math.min(all,100))} of ${en(all)} enriched or avoided partners${S.length>1?' (in either dataset)':''}${sel?', with the marked partner on top':''}.`;
+ $('cnt').textContent=`${en(Math.min(all,100))} of ${en(all)} ${grp?'partners: '+GR.find(q=>q[0]===grp)[1].toLowerCase():'enriched or avoided partners'+(S.length>1?' (in either dataset)':'')}${sel?', with the marked partner on top':''}.`;
  const hb=(i,c,t)=>{const b=el('button',{type:'button',textContent:t+(si===i&&c===k?dir<0?' ↓':' ↑':'')});b.onclick=()=>{sort=[i,c,si===i&&c===k?-dir:c==='g'||c==='P'?1:-1];draw()};return el('th',{},b)};
  const hd=el('tr',{},hb(0,'g','Partner'),...S.flatMap((s,i)=>cols(s).map(([c,t])=>hb(i,c,t)))),gh=el('tr',{className:'gh'},el('th'),...S.map(s=>el('th',{textContent:s.m.name,colSpan:cols(s).length})));$('t').tHead.replaceChildren(...(S.length>1?[gh,hd]:[hd]));
  $('t').tBodies[0].replaceChildren(...L.slice(0,100).map(g=>el('tr',{},el('td',{textContent:g}),...S.flatMap(s=>{const d=s.rows.get(g);return cols(s).map(([c,,f])=>el('td',{textContent:d&&d.E>=me?f(d):'–',className:d&&d.E>=me&&c==='z'?d.z>0?'p':'n':''}))}))))}
-function draw(){if(!cur)return;const Fs=S.map(shown);S.forEach((s,i)=>{scatter(s,Fs[i]);hist(s,Fs[i]);facts(s,Fs[i])});table(Fs)}
-function show(g){for(const s of S){const d=s.rows.get(g);s.tip.textContent=d?`${g}: ${fx(d.f)} random (observed ${fm(d.O)}, expected ${fm(d.E)}), z ${d.z.toFixed(1)}${'P'in d?', p '+pv(d.P):''}.${d.E<+$('mine').value?' Not drawn: below the minimum expected.':''}`:`${g}: not measured or not testable with ${cur} in this dataset.`}}
+function draw(){if(!cur)return;const Fs=S.map(shown);S.forEach((s,i)=>{scatter(s,Fs[i]);hist(s,Fs[i]);facts(s,Fs[i])});const J=S.length>1?joint(Fs):[];if(S.length>1){groups();both(J)}table(Fs,J)}
+// partners that reach the minimum expected in both datasets, with their group: p enriched, n avoided, 0 neither, x opposite
+function joint([A,B]){const m=new Map(B.map(d=>[d.g,d]));return A.filter(d=>m.has(d.g)).map(a=>{const b=m.get(a.g),p=cls(S[0],a),q=cls(S[1],b),c=v=>v>0?'p':v<0?'n':'0';return{g:a.g,a,b,k:p*q<0?'x':c(p)+c(q)}})}
+// names are read at every drawing, so a page that changes the datasets of its plots stays right
+function groups(){const[a,b]=S.map(s=>s.m.name);GR=[['pp','Enriched in both','--pos'],['p0','Enriched only in '+a,'--one'],['0p','Enriched only in '+b,'--two'],['nn','Avoided in both','--neg'],['n0','Avoided only in '+a,'--dot'],['0n','Avoided only in '+b,'--dot'],['x','Opposite','--opp'],['00','No signal in either','--dot']];$('bh').textContent=a+' against '+b;
+ $('bt').textContent=`Every partner of gene 1, with ${a} on the horizontal axis and ${b} on the vertical axis. Dashed lines are the cutoffs set above. The z axes are compressed (square root).`;}
+function both(J){const[x,w,h]=setup($('scC')),L=58,B=44,T=14,Q=12,m=$('ax').value,ink=col('--ink'),mut=col('--mut'),tr=m==='z'?v=>Math.sign(v)*Math.sqrt(Math.abs(v)):v=>Math.log2(Math.max(v,.06));ptsC=[];
+ $('grp').replaceChildren(...GR.map(([k,n,c])=>{const i=el('i'),b=el('button',{type:'button'},i,el('span',{textContent:n}),el('span',{textContent:en(J.filter(q=>q.k===k).length)}));i.style.background=`var(${c})`;b.setAttribute('aria-pressed',grp===k);b.onclick=()=>{grp=grp===k?null:k;draw();$('grp').children[GR.findIndex(q=>q[0]===k)].focus()};return b}));
+ const seen=new Set([...S[0].rows.keys(),...S[1].rows.keys()]).size;$('few').textContent=`${en(J.length)} partners are compared. ${en(seen-J.length)} are not, because they are missing or below the minimum expected in one of the datasets.`;
+ if(!J.length){x.fillStyle=mut;x.fillText('No partner reaches the minimum expected in both datasets.',L,h/2);return}
+ const lim=k=>{let lo=m==='z'?-3:-1,hi=-lo;for(const q of J){const v=tr(q[k][m]);lo=Math.min(lo,v);hi=Math.max(hi,v)}const p=(hi-lo)*.04;return[lo-p,hi+p]},lx=lim('a'),ly=lim('b'),X=v=>L+(w-L-Q)*(v-lx[0])/(lx[1]-lx[0]),Y=v=>h-B-(h-B-T)*(v-ly[0])/(ly[1]-ly[0]);
+ x.save();x.beginPath();x.rect(L,T,w-L-Q,h-B-T);x.clip();x.strokeStyle=col('--line');x.lineWidth=1;const vl=v=>{x.beginPath();x.moveTo(X(v),0);x.lineTo(X(v),h);x.stroke()},hl=v=>{x.beginPath();x.moveTo(0,Y(v));x.lineTo(w,Y(v));x.stroke()};vl(0);hl(0);
+ if(m==='z'){x.setLineDash([4,4]);x.strokeStyle=mut;vl(tr(cut(S[0],'up')));vl(tr(-cut(S[0],'down')));hl(tr(cut(S[1],'up')));hl(tr(-cut(S[1],'down')));x.setLineDash([])}
+ const P=ptsC=J.map(q=>({q,x:X(tr(q.a[m])),y:Y(tr(q.b[m]))}));for(const[k,,c]of[...GR].reverse()){const dim=c==='--dot';x.fillStyle=col(c);x.globalAlpha=grp&&grp!==k?.12:dim&&grp!==k?.4:.8;for(const p of P)if(p.q.k===k){x.beginPath();x.arc(p.x,p.y,dim?1.6:2.6,0,7);x.fill()}}x.globalAlpha=1;x.restore();
+ const used=[],lab=(p,b)=>{const g=p.q.g,tw=x.measureText(g).width,xx=p.x+tw+8>w-Q?p.x-tw-6:p.x+6,bx=[xx,p.y-8,tw];if(!b&&used.some(u=>bx[0]<u[0]+u[2]+3&&u[0]<bx[0]+bx[2]+3&&bx[1]<u[1]+15&&u[1]<bx[1]+15))return;used.push(bx);x.lineWidth=3;x.strokeStyle=col('--bg');x.strokeText(g,xx,p.y+4);x.fillStyle=ink;x.fillText(g,xx,p.y+4)};
+ // how far a partner is past its cutoffs: in the weaker dataset, or in the only one that counts for its group
+ const rel=(s,d)=>Math.abs(d.z)/cut(S[s],d.z>0?'up':'down'),rank=q=>q.k[0]==='0'?rel(1,q.b):q.k[1]==='0'?rel(0,q.a):Math.min(rel(0,q.a),rel(1,q.b));
+ x.font='italic 13px Literata,Georgia,serif';const sp=P.find(p=>p.q.g===sel);if(sp){x.strokeStyle=ink;x.lineWidth=2;x.beginPath();x.arc(sp.x,sp.y,7,0,7);x.stroke();lab(sp,1)}
+ for(const[k,n]of grp?[[grp,grp==='00'?0:14]]:[['pp',14],['nn',5],['x',4],['0p',4],['p0',4]])P.filter(p=>p.q.k===k).sort((a,b)=>rank(b.q)-rank(a.q)).slice(0,n).forEach(p=>lab(p));
+ x.font='13px Literata,Georgia,serif';x.fillStyle=mut;x.strokeStyle=col('--line');x.lineWidth=1;x.beginPath();x.moveTo(L,T);x.lineTo(L,h-B);x.lineTo(w-Q,h-B);x.stroke();
+ const tk=m==='z'?[-1600,-800,-400,-200,-100,-50,-20,-5,0,5,20,50,100,200,400,800,1600,3200]:[-4,-3,-2,-1,0,1,2,3,4,5,6,7,8].map(v=>2**v),nm=v=>m==='z'?v:v<1?'1/'+1/v+'×':v+'×',yl=m==='z'?'z':'observed over random';
+ let last=-99;x.textAlign='center';for(const v of tk){const q=X(tr(v));if(q>L+8&&q<w-Q-6&&q-last>34){x.fillText(nm(v),q,h-B+17);last=q}}last=9999;x.textAlign='right';for(const v of tk){const q=Y(tr(v));if(q<h-B&&q>T+4&&last-q>16){x.fillText(nm(v),L-7,q+4);last=q}}
+ x.textAlign='center';x.fillText(S[0].m.name+': '+yl,(L+w)/2,h-6);x.save();x.translate(13,h/2-10);x.rotate(-Math.PI/2);x.fillText(S[1].m.name+': '+yl,0,0);x.restore()}
+function show(g){for(const s of S){const d=s.rows.get(g);s.tip.textContent=d?`${g}: ${fx(d.f)} random (observed ${fm(d.O)}, expected ${fm(d.E)}), z ${d.z.toFixed(1)}${'P'in d?', p '+pv(d.P):''}.${d.E<+$('mine').value?' Not drawn: below the minimum expected.':''}`:`${g}: not measured or not testable with ${cur} in this dataset.`}
+ if(S.length>1){const[a,b]=S.map(s=>s.rows.get(g)),me=+$('mine').value,ok=a&&b&&a.E>=me&&b.E>=me;$('tipC').textContent=ok?`${g}: ${GR.find(q=>q[0]===joint([[a],[b]])[0].k)[1].toLowerCase()}. z ${a.z.toFixed(1)} in ${S[0].m.name}, ${b.z.toFixed(1)} in ${S[1].m.name}; enrichment ${fx(a.f)} and ${fx(b.f)}.`:`${g}: not compared, missing or below the minimum expected in one of the datasets.`}}
 function options(e,o,v){const q=[...new Set([...o,v])].sort((a,b)=>a-b);e.replaceChildren(...q.map(k=>el('option',{textContent:k,value:k})));e.value=v}
-function section(m){const s={m,rows:new Map,band:[],pts:[],sc:el('canvas',{className:'sc'}),hi:el('canvas',{className:'hi'}),tip:el('div',{className:'tip'}),kf:el('dl'),thr:el('select')};
+function section(m){const s={m,rows:new Map,band:[],pts:[],sc:el('canvas',{className:'sc'}),hi:el('canvas',{className:'hi'}),tip:el('div',{className:'tip'}),kf:el('dl'),up:el('input'),down:el('input')};
  s.sc.setAttribute('role','img');s.sc.setAttribute('aria-label',m.name+': every partner against the random band; the values are in the table below');s.hi.setAttribute('role','img');s.hi.setAttribute('aria-label',m.name+': histogram of z');
- options(s.thr,[3,4,5,10,20,50],m.z);const own=el('div',{className:'own'},el('label',{},'Enriched or avoided if z at least',s.thr));s.thr.onchange=draw;
+ const own=el('div',{className:'own'},el('label',{},'Enriched if z at least',s.up),el('label',{},'Avoided if z at most minus',s.down));for(const[k,v]of[['up',m.z],['down',m.zn??m.z]]){Object.assign(s[k],{type:'number',min:0,step:'any',value:v});s[k].onchange=()=>{if(!(parseFloat(s[k].value)>0))s[k].value=v;draw();if(sel)show(sel)}}
  const near=e=>{const b=s.sc.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let v=144,h;for(const p of s.pts){const q=(p.x-x)**2+(p.y-y)**2;if(q<v){v=q;h=p}}return h};
  s.sc.onpointermove=e=>{const h=near(e);if(h)show(h.d.g)};s.sc.onpointerleave=()=>sel&&show(sel);s.sc.onclick=e=>{const h=near(e);if(h){sel=h.d.g;$('find').value=sel;show(sel);draw()}};
  $('sets').append(el('div',{className:'g'},el('section',{},el('h2',{textContent:m.name}),el('p',{className:'m',textContent:m.text}),own,s.sc,s.tip),el('section',{},s.kf,el('h3',{textContent:'All partners of this gene'}),s.hi,el('p',{className:'m',textContent:'Bars: z of every partner shown. Line: what random partners would give.'}))));return s}
 const find=v=>{v=v.trim().toLowerCase();return M.genes.find(q=>q.toLowerCase()===v)};
-(async()=>{await script('meta.js');const can=new Set(M.gene1.map(i=>M.genes[i]));$('h1').textContent=M.title;$('intro').textContent=M.text;$('foot').textContent=M.footer;options($('mine'),[0,5,25,100],M.min_expected);S=M.sets.map(section);
+(async()=>{await script('meta.js');const can=new Set(M.gene1.map(i=>M.genes[i]));$('h1').textContent=M.title;$('intro').textContent=M.text;$('foot').textContent=M.footer;options($('mine'),[0,5,25,100],M.min_expected);document.title=M.title;S=M.sets.map(section);
+ if(S.length>1){$('both').hidden=false;$('ax').onchange=draw;
+  const near=e=>{const b=$('scC').getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let v=144,h;for(const p of ptsC){const q=(p.x-x)**2+(p.y-y)**2;if(q<v){v=q;h=p}}return h};
+  $('scC').onpointermove=e=>{const h=near(e);if(h)show(h.q.g)};$('scC').onpointerleave=()=>sel&&show(sel);$('scC').onclick=e=>{const h=near(e);if(h){sel=h.q.g;$('find').value=sel;show(sel);draw()}}}
  const op=g=>el('option',{value:g});$('gl').append(...[...can].sort().map(op));$('pl').append(...M.genes.map(op));
  $('gene').onfocus=()=>{$('gene').placeholder=cur||'';$('gene').value=''};$('gene').onblur=()=>{if(!$('gene').value.trim())$('gene').value=cur||''};
  $('gene').onchange=()=>{const v=$('gene').value,g=find(v);if(!v.trim())return;if(g&&can.has(g))load(g);else{say(v+(g?' can be a partner, but is not among the genes to choose.':' was not found.'),1);$('gene').value=cur||''}};
