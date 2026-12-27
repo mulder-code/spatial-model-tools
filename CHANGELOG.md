@@ -45,3 +45,6 @@
   exactly one primary id per symbol, with the rule recorded. `remap_h5ad` gives existing
   files those ids (old ids kept in var/geneID_original). Fixes 1,363 protein-coding genes
   (PCP4, ACTG1, ACTN4, ...) that failed to match HPA on Ensembl id.
+- `smtools.partners`: interactive gene partner page (one gene fixed, all partners) from finished
+  observed / expected / z tables of one or two datasets. `python -m smtools.partners
+  build|example`, `docs/gene_partner_page.md`.

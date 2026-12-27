@@ -27,5 +27,6 @@ repository will be published on GitHub, so everything in it is public.
 - `src/smtools/reference`: gene pool (mito/ribosomal), gene loci, MGI biotypes, orthogroups (`docs/reference.md`)
 - `src/smtools/niches`: L1 niche segmentation, niche templates, label transfer (`docs/niches.md`)
 - `src/smtools/config`: design / params / machine JSON, schemas, legacy yaml converter
+- `src/smtools/partners`: gene partner page from finished tables; reads them, never makes them (`docs/gene_partner_page.md`)
 - `src/smtools/formats`: versioned readers for released model files
 - `docs/model_format.md`: the model format spec

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title></title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eceef2);--mut:light-dark(#5a606b,#a3aab6);--line:light-dark(#d5d8de,#333a45);--pos:light-dark(#c1121f,#ff6b6f);--neg:light-dark(#0b4f8a,#6db3f2);--dot:light-dark(#a9aeb8,#5b6370);--band:light-dark(#e1e4ea,#262d3a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Literata,Georgia,serif;overflow-x:clip}
+main{max-width:1240px;margin:auto;padding:20px 16px 48px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;margin:0 0 8px;font-weight:600}h2{font-size:21px;margin:0 0 4px;font-weight:600;line-height:1.25}h3{font-size:16px;margin:0 0 4px;font-weight:600}
+p{margin:0 0 10px;max-width:70ch}.m{color:var(--mut);font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:14px 0;padding:12px 0;border-block:1px solid var(--line)}
+.own{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0}
+label{display:grid;gap:2px;font-size:14px;color:var(--mut)}
+input,select,button{font:inherit;font-size:16px;height:44px;padding:0 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+input{width:150px}button{cursor:pointer}:focus-visible{outline:2px solid var(--neg);outline-offset:1px}
+.g{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:28px;margin-top:22px}@media(max-width:860px){.g{grid-template-columns:minmax(0,1fr)}}
+canvas{width:100%;display:block}.sc{height:460px;cursor:crosshair}.hi{height:200px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;margin:0 0 16px;font-size:15px}dt{color:var(--mut)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.tip{min-height:3em;font-size:14px;padding-top:6px;color:var(--mut)}#msg{min-height:1.5em}.p{color:var(--pos)}.n{color:var(--neg)}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:5px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}td:first-child{font-style:italic}.gh th{text-align:left;font-weight:600}
+th button{all:unset;cursor:pointer;color:var(--mut)}th button:focus-visible{outline:2px solid var(--neg)}
+</style></head><body><main>
+<h1 id="h1"></h1><p id="intro"></p>
+<p class="m">The chosen gene is fixed and every dot is one partner. The line is the expected value for a partner with that many counts; the grey band is the random range around it (dark 2 SD, light 3 SD).</p>
+<div class="bar">
+<label>Gene 1 (fixed)<input id="gene" list="gl" autocomplete="off"><datalist id="gl"></datalist></label>
+<label>View<select id="view"><option value="f">Enrichment over random</option><option value="o">Association vs partner count</option></select></label>
+<label>Minimum expected<select id="mine"></select></label>
+<label>Find a partner<input id="find" list="pl" autocomplete="off"><datalist id="pl"></datalist></label>
+<button id="swap" type="button">Make partner gene 1</button></div>
+<p id="msg" class="m" role="status"></p>
+<div id="sets"></div>
+<h2 style="margin-top:26px">Partners</h2><p class="m"><span id="cnt"></span> Compare enrichment, not z, between datasets: z grows with depth. Click a heading to sort.</p>
+<div class="scroll"><table id="t"><thead></thead><tbody></tbody></table></div>
+<p class="m" id="foot" style="margin-top:16px"></p>
+</main><script>
+{const $=i=>document.getElementById(i),el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
+let M,S=[],cur=null,sel=null,want='',sort=[0,'z',-1];const inbox={};
+window.META=m=>M=m;window.REC=(i,r)=>inbox[i]=r;
+// data files are scripts, because a browser does not let a page opened from a folder fetch files
+const script=f=>new Promise((ok,no)=>{const e=el('script',{src:'data/'+f});e.onload=()=>{e.remove();ok()};e.onerror=()=>{e.remove();no(Error('data/'+f+' is missing or not downloaded yet'))};document.head.append(e)});
+const col=v=>{const e=el('i');e.style.color=`var(${v})`;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};
+const en=x=>x.toLocaleString('en'),fm=x=>x>=100?en(Math.round(x)):x.toFixed(x<10?2:1),fx=x=>x.toFixed(2)+'×',pv=p=>p<1e-15?'<1e-15':p<.001?p.toExponential(0):p.toFixed(3);
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'n':'m'};
+async function unpack(t){const s=Uint8Array.from(atob(t),c=>c.charCodeAt(0)),b=new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()),n=b.length/2,o=new Int16Array(n);for(let i=0;i<n;i++)o[i]=b[i]|b[n+i]<<8;return o}
+const dec={O:v=>v===-32768?0:2**(v/1000),E:v=>2**(v/1000),Z:v=>Math.sign(v)*(v/200)**2,P:v=>10**(v/100)};
+async function load(g){const id=M.genes.indexOf(g);want=g;say('Loading '+g+'…');
+ try{await script(Math.floor(id/M.chunk)+'/'+id+'.js')}catch(e){if(want===g)say(e.message+'. If the folder is in a cloud drive, make it available offline and try again.',1);return}
+ const rec=inbox[id];delete inbox[id];if(!rec)return;const K=M.genes.length,R=[];
+ for(let s=0;s<M.sets.length;s++){const q=rec[s],m=M.sets[s],rows=new Map;if(q){const a=await unpack(q.d),T=m.tables,ix=Object.fromEntries(T.map((k,i)=>[k,i*K]));
+  for(let i=0;i<K;i++){if(a[ix.Z+i]===32767)continue;const d={g:M.genes[i],n:m.n[i]};for(const k of T)d[k]=dec[k](a[ix[k]+i]);d.f=d.O/d.E;d.z=d.Z;rows.set(d.g,d)}}
+  R.push({rows,band:q?q.band:[],has:!!q})}
+ if(want!==g)return;cur=g;R.forEach((r,s)=>Object.assign(S[s],r));$('gene').value=g;say('');if(sel===g)sel=null;draw();S.forEach(s=>s.tip.textContent='Point at a dot, or type a partner.');if(sel)show(sel)}
+const cls=(s,d)=>{return Math.abs(d.z)<+s.thr.value?0:Math.sign(d.z)};
+const shown=s=>[...s.rows.values()].filter(d=>d.E>=+$('mine').value);
+// expected and SD at n counts, on a log scale between the stored points of the line
+function curve(b,n){let i=0;while(i<b.length-2&&b[i+1][0]<n)i++;const p=b[i],q=b[Math.min(i+1,b.length-1)],t=q[0]>p[0]?Math.log(n/p[0])/Math.log(q[0]/p[0]):0;return[1,2].map(k=>p[k]*(q[k]/p[k])**t)}
+function setup(c){const r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*r;c.height=h*r;const x=c.getContext('2d');x.scale(r,r);x.clearRect(0,0,w,h);x.font='13px Literata,Georgia,serif';return[x,w,h]}
+function scatter(s,F){const[x,w,h]=setup(s.sc),L=58,B=44,T=14,Q=12,fold=$('view').value==='f',ink=col('--ink'),mut=col('--mut');s.pts=[];
+ if(!F.length){x.fillStyle=mut;x.fillText(s.has?'No partner reaches the minimum expected.':cur+' was not measured in this dataset.',L,h/2);return}
+ let a=Infinity,b=0,y0=Infinity,y1=-Infinity;const yv=d=>fold?Math.log2(Math.max(d.f,.06)):Math.log10(Math.max(d.O,.3));
+ for(const d of F){a=Math.min(a,d.n);b=Math.max(b,d.n);const v=yv(d);y0=Math.min(y0,v,fold?v:Math.log10(Math.max(d.E*.4,.3)));y1=Math.max(y1,v)}
+ a=Math.max(a,1)/1.05;b=Math.max(b*1.2,a*2);if(fold){y0=Math.max(-4.1,Math.min(-1,y0-.2));y1=Math.max(2,y1+.2)}else y1=Math.max(y1+.15,y0+1);
+ const X=n=>L+(w-L-Q)*Math.log(Math.max(n,1)/a)/Math.log(b/a),Y=v=>h-B-(h-B-T)*(v-y0)/(y1-y0);
+ x.save();x.beginPath();x.rect(L,T,w-L-Q,h-B-T);x.clip();
+ if(s.band.length){const G=[];for(let i=0;i<=80;i++){const n=a*(b/a)**(i/80);G.push([n,...curve(s.band,n)])}const lv=(E,sd,k)=>fold?Math.log2(Math.max((E+k*sd)/E,.01)):Math.log10(Math.max(E+k*sd,.01));
+  for(const[k,al]of[[3,.55],[2,1]]){x.globalAlpha=al;x.fillStyle=col('--band');x.beginPath();G.forEach(([n,E,q],i)=>x[i?'lineTo':'moveTo'](X(n),Y(lv(E,q,k))));[...G].reverse().forEach(([n,E,q])=>x.lineTo(X(n),Y(lv(E,q,-k))));x.fill()}
+  x.globalAlpha=1;x.strokeStyle=ink;x.lineWidth=1.5;x.beginPath();G.forEach(([n,E,q],i)=>x[i?'lineTo':'moveTo'](X(n),Y(lv(E,q,0))));x.stroke()}
+ const P=s.pts=F.map(d=>({d,x:X(d.n),y:Y(Math.max(y0,yv(d))),c:cls(s,d)})),C={0:col('--dot'),1:col('--pos'),'-1':col('--neg')};
+ for(const k of[0,-1,1]){x.fillStyle=C[k];x.globalAlpha=k?.85:.4;for(const p of P)if(p.c===k){x.beginPath();k<0?x.rect(p.x-2.2,p.y-2.2,4.4,4.4):x.arc(p.x,p.y,k?2.6:1.6,0,7);x.fill()}}x.globalAlpha=1;x.restore();
+ const used=[],lab=(p,b)=>{const tw=x.measureText(p.d.g).width,xx=p.x+tw+8>w-Q?p.x-tw-6:p.x+6,bx=[xx,p.y-8,tw];if(!b&&used.some(u=>bx[0]<u[0]+u[2]+3&&u[0]<bx[0]+bx[2]+3&&bx[1]<u[1]+15&&u[1]<bx[1]+15))return;used.push(bx);x.lineWidth=3;x.strokeStyle=col('--bg');x.strokeText(p.d.g,xx,p.y+4);x.fillStyle=ink;x.fillText(p.d.g,xx,p.y+4)};
+ x.font='italic 13px Literata,Georgia,serif';const sp=P.find(p=>p.d.g===sel);if(sp){x.strokeStyle=ink;x.lineWidth=2;x.beginPath();x.arc(sp.x,sp.y,7,0,7);x.stroke();lab(sp,1)}
+ P.filter(p=>p.c>0).sort((a,b)=>b.d.z-a.d.z).slice(0,14).forEach(p=>lab(p));P.filter(p=>p.c<0).sort((a,b)=>a.d.z-b.d.z).slice(0,4).forEach(p=>lab(p));
+ x.font='13px Literata,Georgia,serif';x.fillStyle=mut;x.strokeStyle=col('--line');x.lineWidth=1;x.beginPath();x.moveTo(L,T);x.lineTo(L,h-B);x.lineTo(w-Q,h-B);x.stroke();
+ x.textAlign='center';let last=-99;for(let e=0;e<10;e++)for(const m of[1,2,5]){const n=m*10**e,q=X(n);if(n>=a&&q<w-Q-8&&q-last>38){x.fillText(n>=1e6?n/1e6+'M':n>=1000?n/1000+'k':n,q,h-B+17);last=q}}x.fillText(s.m.count+' of the partner',(L+w)/2,h-6);
+ x.textAlign='right';for(let v=Math.ceil(y0);v<=y1;v++)x.fillText(fold?v<0?'1/'+2**-v+'×':2**v+'×':en(10**v),L-7,Y(v)+4);
+ x.save();x.translate(13,h/2-10);x.rotate(-Math.PI/2);x.textAlign='center';x.fillText(fold?'Observed over random':'Observed association',0,0);x.restore()}
+function hist(s,F){const[x,w,h]=setup(s.hi),b=28;let far=0;const zs=F.map(d=>Math.abs(d.z)).sort((a,b)=>a-b);far=zs[Math.floor(zs.length*.98)]||0;const hi=Math.max(10,Math.min(200,Math.ceil(far/10)*10)),lo=-hi,st=hi/20,H=Array(40).fill(0);
+ F.forEach(d=>H[Math.min(39,Math.max(0,Math.floor((d.z-lo)/st)))]++);const mx=Math.sqrt(Math.max(1,...H,F.length*.4*st)),X=v=>8+(w-16)*(v-lo)/(hi-lo),Y=v=>h-b-(h-b-18)*Math.sqrt(v)/mx,T=+s.thr.value;
+ H.forEach((v,i)=>{const z=lo+i*st;x.fillStyle=col(z>=T?'--pos':z+st<=-T?'--neg':'--dot');x.fillRect(X(z)+.5,Y(v),Math.max(1,X(st)-X(0)-1),h-b-Y(v))});
+ x.strokeStyle=col('--ink');x.lineWidth=1.5;x.beginPath();for(let i=0;i<=100;i++){const z=-5+i/10;x[i?'lineTo':'moveTo'](X(z),Y(F.length*st*Math.exp(-z*z/2)/2.5066))}x.stroke();
+ x.fillStyle=col('--mut');x.textAlign='center';for(const v of[lo,lo/2,0,hi/2,hi])x.fillText((v===lo?'≤':v===hi?'≥':'')+v,Math.min(w-16,Math.max(16,X(v))),h-b+16);x.textAlign='left';x.fillText('square-root height',8,12)}
+function facts(s,F){const i=M.genes.indexOf(cur),k=[['Gene 1',cur],['Its '+s.m.count.toLowerCase(),s.has?en(s.m.n[i]):'not measured'],['Partners shown',en(F.length)],['Enriched',en(F.filter(d=>cls(s,d)>0).length),'p'],['Avoided',en(F.filter(d=>cls(s,d)<0).length),'n']];s.kf.replaceChildren(...k.flatMap(([a,b,c])=>[el('dt',{textContent:a}),el('dd',{textContent:b,className:c||''})]))}
+const cols=s=>[['n',s.m.count,d=>en(d.n)],['O','Observed',d=>fm(d.O)],['E','Expected',d=>fm(d.E)],['f','Enrichment',d=>fx(d.f)],['z','z',d=>d.z.toFixed(1)],...(s.m.tables.includes('P')?[['P','p',d=>pv(d.P)]]:[])];
+function table(Fs){const me=+$('mine').value,keep=new Set;Fs.forEach((F,s)=>F.forEach(d=>{if(cls(S[s],d))keep.add(d.g)}));const all=keep.size;if(sel&&S.some(s=>s.rows.has(sel)))keep.add(sel);
+ const[si,k,dir]=sort,val=g=>{const d=S[si].rows.get(g);return d&&d.E>=me?d[k]:null},L=[...keep].sort((a,b)=>{if(a===sel||b===sel)return a===sel?-1:1;if(k==='g')return dir*a.localeCompare(b);const p=val(a),q=val(b);return p==null||q==null?(p==null)-(q==null):dir*(p-q)});
+ $('cnt').textContent=`${en(Math.min(all,100))} of ${en(all)} enriched or avoided partners${S.length>1?' (in either dataset)':''}${sel?', with the marked partner on top':''}.`;
+ const hb=(i,c,t)=>{const b=el('button',{type:'button',textContent:t+(si===i&&c===k?dir<0?' ↓':' ↑':'')});b.onclick=()=>{sort=[i,c,si===i&&c===k?-dir:c==='g'||c==='P'?1:-1];draw()};return el('th',{},b)};
+ const hd=el('tr',{},hb(0,'g','Partner'),...S.flatMap((s,i)=>cols(s).map(([c,t])=>hb(i,c,t)))),gh=el('tr',{className:'gh'},el('th'),...S.map(s=>el('th',{textContent:s.m.name,colSpan:cols(s).length})));$('t').tHead.replaceChildren(...(S.length>1?[gh,hd]:[hd]));
+ $('t').tBodies[0].replaceChildren(...L.slice(0,100).map(g=>el('tr',{},el('td',{textContent:g}),...S.flatMap(s=>{const d=s.rows.get(g);return cols(s).map(([c,,f])=>el('td',{textContent:d&&d.E>=me?f(d):'–',className:d&&d.E>=me&&c==='z'?d.z>0?'p':'n':''}))}))))}
+function draw(){if(!cur)return;const Fs=S.map(shown);S.forEach((s,i)=>{scatter(s,Fs[i]);hist(s,Fs[i]);facts(s,Fs[i])});table(Fs)}
+function show(g){for(const s of S){const d=s.rows.get(g);s.tip.textContent=d?`${g}: ${fx(d.f)} random (observed ${fm(d.O)}, expected ${fm(d.E)}), z ${d.z.toFixed(1)}${'P'in d?', p '+pv(d.P):''}.${d.E<+$('mine').value?' Not drawn: below the minimum expected.':''}`:`${g}: not measured or not testable with ${cur} in this dataset.`}}
+function options(e,o,v){const q=[...new Set([...o,v])].sort((a,b)=>a-b);e.replaceChildren(...q.map(k=>el('option',{textContent:k,value:k})));e.value=v}
+function section(m){const s={m,rows:new Map,band:[],pts:[],sc:el('canvas',{className:'sc'}),hi:el('canvas',{className:'hi'}),tip:el('div',{className:'tip'}),kf:el('dl'),thr:el('select')};
+ s.sc.setAttribute('role','img');s.sc.setAttribute('aria-label',m.name+': every partner against the random band; the values are in the table below');s.hi.setAttribute('role','img');s.hi.setAttribute('aria-label',m.name+': histogram of z');
+ options(s.thr,[3,4,5,10,20,50],m.z);const own=el('div',{className:'own'},el('label',{},'Enriched or avoided if z at least',s.thr));s.thr.onchange=draw;
+ const near=e=>{const b=s.sc.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;let v=144,h;for(const p of s.pts){const q=(p.x-x)**2+(p.y-y)**2;if(q<v){v=q;h=p}}return h};
+ s.sc.onpointermove=e=>{const h=near(e);if(h)show(h.d.g)};s.sc.onpointerleave=()=>sel&&show(sel);s.sc.onclick=e=>{const h=near(e);if(h){sel=h.d.g;$('find').value=sel;show(sel);draw()}};
+ $('sets').append(el('div',{className:'g'},el('section',{},el('h2',{textContent:m.name}),el('p',{className:'m',textContent:m.text}),own,s.sc,s.tip),el('section',{},s.kf,el('h3',{textContent:'All partners of this gene'}),s.hi,el('p',{className:'m',textContent:'Bars: z of every partner shown. Line: what random partners would give.'}))));return s}
+const find=v=>{v=v.trim().toLowerCase();return M.genes.find(q=>q.toLowerCase()===v)};
+(async()=>{await script('meta.js');const can=new Set(M.gene1.map(i=>M.genes[i]));$('h1').textContent=M.title;$('intro').textContent=M.text;$('foot').textContent=M.footer;options($('mine'),[0,5,25,100],M.min_expected);S=M.sets.map(section);
+ const op=g=>el('option',{value:g});$('gl').append(...[...can].sort().map(op));$('pl').append(...M.genes.map(op));
+ $('gene').onfocus=()=>{$('gene').placeholder=cur||'';$('gene').value=''};$('gene').onblur=()=>{if(!$('gene').value.trim())$('gene').value=cur||''};
+ $('gene').onchange=()=>{const v=$('gene').value,g=find(v);if(!v.trim())return;if(g&&can.has(g))load(g);else{say(v+(g?' can be a partner, but is not among the genes to choose.':' was not found.'),1);$('gene').value=cur||''}};
+ $('find').onchange=()=>{const v=$('find').value,g=v.trim()?find(v):null;sel=g||null;if(g)show(g);else if(v.trim())say(v+' was not found.',1);draw()};
+ $('swap').onclick=()=>{const g=sel,old=cur;if(!g)say('Choose a partner first.',1);else if(!can.has(g))say(g+' is not among the genes to choose.',1);else{sel=old;$('find').value=old;load(g)}};
+ for(const i of['view','mine'])$(i).onchange=()=>{draw();if(sel)show(sel)};
+ await document.fonts.ready;await load(M.start);new ResizeObserver(draw).observe($('sets'));matchMedia('(prefers-color-scheme:dark)').onchange=draw;new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})})().catch(e=>say('The data did not load: '+e.message,1))}
+</script></body></html>
